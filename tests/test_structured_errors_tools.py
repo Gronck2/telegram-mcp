@@ -24,6 +24,7 @@ def _no_floodgate_pacing(monkeypatch):
     # These tests call tools back to back; upstream's local pacing would defer them.
     monkeypatch.setenv("TELEGRAM_FLOODGATE", "0")
 
+
 META = "telegram-mcp/error"
 
 

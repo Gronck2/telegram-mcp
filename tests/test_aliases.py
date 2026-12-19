@@ -448,9 +448,7 @@ async def test_set_alias_resolves_numeric_string_as_id(monkeypatch):
 @pytest.mark.asyncio
 # Fork (task 0006): a bare digit string is always an ID, never a phone (a phone needs
 # "+"), so the number resolves only as the ID and can never pick a phone contact.
-@pytest.mark.parametrize(
-    "id_found,expected", [(False, "target_not_found"), (True, "saved_id")]
-)
+@pytest.mark.parametrize("id_found,expected", [(False, "target_not_found"), (True, "saved_id")])
 async def test_numeric_phone_does_not_silently_choose_between_contacts(
     monkeypatch, id_found, expected
 ):

@@ -30,6 +30,7 @@ def _no_floodgate_pacing(monkeypatch):
     # These tests call tools back to back; upstream's local pacing would defer them.
     monkeypatch.setenv("TELEGRAM_FLOODGATE", "0")
 
+
 GOLDEN = Path(__file__).parent / "data" / "structured_errors_off_golden_fanout.json"
 RECORD = bool(os.environ.get("RECORD_STRUCTURED_GOLDEN"))
 TIMEOUT = 0.5

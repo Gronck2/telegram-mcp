@@ -1849,6 +1849,8 @@ def _common_invite_error_message(error: Exception, error_text: str) -> Optional[
     if "already" in error_text and "participant" in error_text:
         return "You are already a member of this chat."
     return None
+
+
 @mcp.tool(
     annotations=ToolAnnotations(
         title="Join Chat By Link", openWorldHint=True, destructiveHint=True, idempotentHint=True

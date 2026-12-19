@@ -84,7 +84,9 @@ async def test_rejected_recipient_is_reported_before_dispatch(delivery, monkeypa
     monkeypatch.setattr(doc.runtime.mcp, "get_context", lambda: delivery.ctx)
     monkeypatch.setattr(doc.runtime, "is_chat_allowlist_enabled", lambda: True)
     monkeypatch.setattr(doc.runtime, "is_chat_allowed", lambda *args, **kwargs: False)
-    monkeypatch.setattr(doc.runtime, "check_chat_access", lambda *args, **kwargs: "private rejection")
+    monkeypatch.setattr(
+        doc.runtime, "check_chat_access", lambda *args, **kwargs: "private rejection"
+    )
     result = await doc.runtime.mcp.call_tool(
         "send_local_document", {"chat_id": 101, "account": "sample", "sha256": delivery.sha}
     )

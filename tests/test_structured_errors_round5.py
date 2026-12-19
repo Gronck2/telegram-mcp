@@ -36,6 +36,7 @@ def _no_floodgate_pacing(monkeypatch):
     # These tests call tools back to back; upstream's local pacing would defer them.
     monkeypatch.setenv("TELEGRAM_FLOODGATE", "0")
 
+
 FLOOD = {"kind": "flood", "retry_after": 31}
 RATES = types.PrivacyValueAllowAll()
 RULES = SimpleNamespace(rules=[RATES], chats=[], users=[])

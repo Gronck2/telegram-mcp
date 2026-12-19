@@ -20,7 +20,9 @@ def _deny_via_policy(monkeypatch, module):
     monkeypatch.setattr(module, "resolve_entity", resolve)
     monkeypatch.setattr(module, "is_chat_allowlist_enabled", lambda: True)
     monkeypatch.setattr(module, "is_chat_allowed", lambda chat_id, entity=None, access=None: False)
-    monkeypatch.setattr(module, "check_chat_access", lambda chat_id, entity=None, access=None: REASON)
+    monkeypatch.setattr(
+        module, "check_chat_access", lambda chat_id, entity=None, access=None: REASON
+    )
 
 
 @pytest.fixture(autouse=True)
