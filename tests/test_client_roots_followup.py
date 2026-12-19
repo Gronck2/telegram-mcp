@@ -133,10 +133,12 @@ def _caller_tools():
                 if isinstance(node, ast.Call) and getattr(node.func, "id", "") in (
                     "_resolve_readable_file_path",
                     "_resolve_writable_file_path",
+                    "_staged_download",  # upstream download helper, resolves the path
                 ):
                     names.add(fn.name)
                     break
-    return {"send_album" if n == "_send_album" else n for n in names}
+    helpers = {"_staged_download", "_download_into"}
+    return {"send_album" if n == "_send_album" else n for n in names if n not in helpers}
 
 
 def test_roots_guarded_tools_equal_real_caller_set():

@@ -65,6 +65,32 @@ def test_sdk_runtime_patch_applied():
     assert "2026-07-28" in mcp.server.session.SUPPORTED_PROTOCOL_VERSIONS
 
 
+def test_sdk_version_registration_handles_different_module_registries(monkeypatch):
+    import mcp.client.session
+    import mcp.server.session
+    import mcp.server.streamable_http
+
+    from telegram_mcp.transport import protocol
+
+    registry = [DEFAULT_PROTOCOL_VERSION]
+    monkeypatch.setattr(mcp.client.session, "SUPPORTED_PROTOCOL_VERSIONS", registry, raising=False)
+    monkeypatch.setattr(
+        mcp.server.session, "SUPPORTED_PROTOCOL_VERSIONS", (DEFAULT_PROTOCOL_VERSION,)
+    )
+    monkeypatch.delattr(mcp.server.streamable_http, "SUPPORTED_PROTOCOL_VERSIONS")
+    monkeypatch.setattr(protocol, "_COMPATIBILITY_INSTALLED", False)
+    # Registration can be exercised again without wrapping SDK request handlers twice.
+    monkeypatch.setattr(protocol, "_install_silent_request_cancel", lambda: None)
+    monkeypatch.setattr(protocol, "_install_modern_results", lambda: None)
+
+    install_protocol_compatibility()
+
+    assert mcp.client.session.SUPPORTED_PROTOCOL_VERSIONS is registry
+    assert registry == [DEFAULT_PROTOCOL_VERSION, LATEST_PROTOCOL_VERSION]
+    assert mcp.server.session.SUPPORTED_PROTOCOL_VERSIONS == list(SUPPORTED_PROTOCOL_VERSIONS)
+    assert not hasattr(mcp.server.streamable_http, "SUPPORTED_PROTOCOL_VERSIONS")
+
+
 def test_server_module_exports():
     """Verify telegram_mcp.server public module exports."""
     assert server.get_server() is mcp
@@ -229,6 +255,80 @@ def test_http_transport_rejects_lookalike_origins(origin):
     with TestClient(app, base_url="http://localhost:8765") as client:
         response = client.options("/mcp", headers={"Origin": origin})
         assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raw_headers",
+    [
+        [(b"origin", b"https://evil.example"), (b"origin", b"http://localhost:3000")],
+        [(b"origin", b"https://evil.example"), (b"origin", b"")],
+        [(b"origin", b"")],
+        [(b"Origin", b"https://evil.example")],
+        [(b"origin", b"http://localhost:0")],
+        [(b"origin", b"http://localhost:65536")],
+        [(b"origin", b"http://localhost:\xb2")],
+    ],
+)
+async def test_http_transport_rejects_duplicate_empty_or_invalid_origin_headers(raw_headers):
+    app = create_streamable_http_app(mcp)
+    sent = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "OPTIONS",
+        "scheme": "http",
+        "path": "/mcp",
+        "raw_path": b"/mcp",
+        "query_string": b"",
+        "headers": [(b"host", b"localhost:8765"), *raw_headers],
+    }
+    await app(scope, receive, send)
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    assert start["status"] == 403
+    resp_header_names = {k.lower() for k, _ in start.get("headers", [])}
+    assert b"access-control-allow-origin" not in resp_header_names
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["OPTIONS", "GET"])
+async def test_http_transport_rejects_duplicate_protocol_version_headers(method):
+    app = create_streamable_http_app(mcp)
+    sent = []
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": method,
+        "scheme": "http",
+        "path": "/mcp",
+        "raw_path": b"/mcp",
+        "query_string": b"",
+        "headers": [
+            (b"host", b"localhost:8765"),
+            (b"accept", b"application/json"),
+            (b"mcp-protocol-version", b"1999-01-01"),
+            (b"mcp-protocol-version", b"2026-07-28"),
+        ],
+    }
+    await app(scope, receive, send)
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    assert start["status"] == 400
 
 
 def test_http_transport_preflight_echoes_only_allowed_origin():

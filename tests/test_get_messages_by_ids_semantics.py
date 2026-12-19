@@ -400,7 +400,7 @@ async def test_published_schema_is_plain_integer_array():
 
 @pytest.mark.asyncio
 async def test_records_identical_to_get_history_and_dedupe_order(monkeypatch):
-    msgs = [_chan_msg(4, "a\x00b <x>"), _chan_msg(9, "y" * 5000), _chan_msg(6)]
+    msgs = [_chan_msg(4, "a\x00b <x>"), _chan_msg(9, "y" * 20000), _chan_msg(6)]
     by_id = {m.id: m for m in msgs}
     cl = _use(monkeypatch, _channel_client(set()))
 

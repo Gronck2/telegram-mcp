@@ -11,6 +11,12 @@ from telethon import errors
 from telegram_mcp import runtime
 
 
+@pytest.fixture(autouse=True)
+def _no_floodgate_pacing(monkeypatch):
+    # These tests call tools back to back; upstream's local pacing would defer them.
+    monkeypatch.setenv("TELEGRAM_FLOODGATE", "0")
+
+
 @pytest.fixture
 def probe(monkeypatch):
     monkeypatch.setenv("TELEGRAM_STRUCTURED_ERRORS", "1")

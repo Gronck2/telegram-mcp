@@ -408,3 +408,116 @@ def test_unreadable_alias_file_does_not_raise(monkeypatch, tmp_path):
         assert runtime.load_aliases() == {}  # degraded, never an exception
     finally:
         os.chmod(path, 0o600)
+
+
+@pytest.mark.asyncio
+async def test_set_alias_resolves_numeric_string_as_id(monkeypatch):
+    from mcp.types import CallToolRequest, CallToolRequestParams
+    from telethon.tl.types import User
+    from telegram_mcp.tools import contacts  # noqa: F401 - registers the MCP tool
+
+    class Client:
+        async def get_entity(self, identifier):
+            if identifier != 618171010:
+                raise ValueError("entity not found")
+            return User(id=618171010, first_name="Папа")
+
+        async def get_dialogs(self):
+            return []
+
+    client = Client()
+    monkeypatch.setattr(runtime, "clients", {"fixture": client})
+    monkeypatch.delenv("TELEGRAM_ALLOWED_CHAT_IDS", raising=False)
+
+    async def connected(_client):
+        pass
+
+    monkeypatch.setattr(runtime, "ensure_connected", connected)
+    request = CallToolRequest(
+        method="tools/call",
+        params=CallToolRequestParams(
+            name="set_contact_alias", arguments={"alias": "папа", "chat_id": "618171010"}
+        ),
+    )
+    response = (await runtime.mcp._mcp_server.request_handlers[CallToolRequest](request)).root
+    result = json.loads(next(block.text for block in response.content if block.type == "text"))
+    assert result["results"]["saved"] is True
+    assert runtime.load_aliases()["папа"]["id"] == 618171010
+
+
+@pytest.mark.asyncio
+# Fork (task 0006): a bare digit string is always an ID, never a phone (a phone needs
+# "+"), so the number resolves only as the ID and can never pick a phone contact.
+@pytest.mark.parametrize(
+    "id_found,expected", [(False, "target_not_found"), (True, "saved_id")]
+)
+async def test_numeric_phone_does_not_silently_choose_between_contacts(
+    monkeypatch, id_found, expected
+):
+    from mcp.types import CallToolRequest, CallToolRequestParams
+    from telethon.tl.types import User
+    from telegram_mcp.tools import contacts  # noqa: F401 - registers the MCP tool
+
+    class Client:
+        async def get_entity(self, identifier):
+            if identifier == "79991234567":
+                return User(id=111, first_name="Phone")
+            if identifier == 79991234567 and id_found:
+                return User(id=222, first_name="ID")
+            raise ValueError("entity not found")
+
+        async def get_dialogs(self):
+            return []
+
+    monkeypatch.setattr(runtime, "clients", {"fixture": Client()})
+    monkeypatch.delenv("TELEGRAM_ALLOWED_CHAT_IDS", raising=False)
+
+    async def connected(_client):
+        pass
+
+    monkeypatch.setattr(runtime, "ensure_connected", connected)
+    request = CallToolRequest(
+        method="tools/call",
+        params=CallToolRequestParams(
+            name="set_contact_alias", arguments={"alias": "папа", "chat_id": "79991234567"}
+        ),
+    )
+    response = (await runtime.mcp._mcp_server.request_handlers[CallToolRequest](request)).root
+    payload = json.loads(next(block.text for block in response.content if block.type == "text"))[
+        "results"
+    ]
+    if expected == "saved_id":
+        assert payload["saved"] is True
+        assert runtime.load_aliases()["папа"]["id"] == 222
+    else:
+        assert payload["saved"] is False
+        assert payload["reason"] == expected
+        assert runtime.load_aliases() == {}
+
+
+@pytest.mark.asyncio
+async def test_numeric_phone_resolves_when_id_is_private(monkeypatch):
+    from telethon.errors import ChannelPrivateError
+    from telethon.tl.types import User
+    from telegram_mcp.tools import contacts
+
+    async def resolve(candidate, client):
+        if isinstance(candidate, int):
+            raise ChannelPrivateError(request=None)
+        return User(id=111, first_name="Phone")
+
+    monkeypatch.setattr(contacts, "resolve_entity", resolve)
+    entity = await contacts._resolve_alias_target("79991234567", object())
+    assert entity.id == 111
+
+
+@pytest.mark.asyncio
+async def test_numeric_target_does_not_hide_network_failure(monkeypatch):
+    from telegram_mcp.tools import contacts
+
+    async def resolve(candidate, client):
+        raise ConnectionError("disconnected")
+
+    monkeypatch.setattr(contacts, "resolve_entity", resolve)
+    with pytest.raises(ConnectionError):
+        await contacts._resolve_alias_target("79991234567", object())

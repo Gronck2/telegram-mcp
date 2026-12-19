@@ -62,11 +62,14 @@ async def test_send_reaction_me_never_hits_impostor(monkeypatch):
     allow(monkeypatch, str(SELF_ID))
     client = _me_client()
     monkeypatch.setattr(messages, "get_client", lambda account=None: client)
+    # validate_id binds positional arguments too (upstream), so it resolves "Me" as well.
+    monkeypatch.setattr(runtime, "get_client", lambda account=None: client)
 
     async def connected(cl):
         return None
 
     monkeypatch.setattr(messages, "ensure_connected", connected)
+    monkeypatch.setattr(runtime, "ensure_connected", connected)
     await messages.send_reaction("Me", 5, "\U0001f44d")
     sends = [r for r in client.requests if isinstance(r, functions.messages.SendReactionRequest)]
     assert len(sends) == 1

@@ -144,7 +144,7 @@ class LookupClient:
 def shadowed(monkeypatch, tmp_path):
     """Write entry 'abcd', read-only X, legacy alias abcd -> X."""
     _legacy_aliases(tmp_path, "abcd")
-    monkeypatch.setenv("TELEGRAM_ALLOWED_WRITE_CHATS", "abcd,-1002")
+    monkeypatch.setenv("TELEGRAM_ALLOWED_WRITE_CHATS", "abcd,-1000000001002")
     monkeypatch.setenv("TELEGRAM_ALLOWED_READ_CHATS", str(X))
     cl = LookupClient()
 
@@ -159,8 +159,10 @@ def shadowed(monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 async def test_forward_message_send_as_abcd_never_acts_as_x(shadowed):
+    # DEST is a channel: its marked id is -1000000001002 (upstream checks the resolved
+    # peer against the allowed id).
     out = await messages.forward_message(
-        from_chat_id=X, message_id=1, to_chat_id=-1002, send_as="abcd"
+        from_chat_id=X, message_id=1, to_chat_id=-1000000001002, send_as="abcd"
     )
 
     assert "error occurred" not in out, out

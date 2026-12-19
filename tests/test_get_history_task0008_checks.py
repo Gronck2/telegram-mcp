@@ -275,10 +275,10 @@ def test_get_history_decorators_applied_once():
 
     src = inspect.getsource(messages)
     head = src[: src.index("async def get_history(")]
-    tail = head[head.rindex("def _fetch_history_page") :]
+    tail = head[head.rindex("\nasync def ") :]  # the tool before get_history
     assert tail.count("@mcp.tool(") == 1
     assert tail.count("@with_account(") == 1
-    assert tail.count('@validate_id("chat_id")') == 1
+    assert tail.count("@validate_id(\"chat_id\", topic_aware=True)") == 1
 
 
 @pytest.mark.asyncio

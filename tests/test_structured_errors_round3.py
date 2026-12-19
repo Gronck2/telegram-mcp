@@ -45,6 +45,12 @@ from test_structured_errors_returns import (  # noqa: F401  (_env is an autouse 
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_floodgate_pacing(monkeypatch):
+    # These tests call tools back to back; upstream's local pacing would defer them.
+    monkeypatch.setenv("TELEGRAM_FLOODGATE", "0")
+
+
 def _forum_world():
     entities = world()
     forum = supergroup()
@@ -56,7 +62,7 @@ def _forum_world():
 
 def _join_ok():
     return fake(
-        {"ImportChatInviteRequest": SimpleNamespace(chats=[SimpleNamespace(title="Club")])}
+        {"ImportChatInviteRequest": SimpleNamespace(chats=[SimpleNamespace(id=1, title="Club")])}
     )
 
 

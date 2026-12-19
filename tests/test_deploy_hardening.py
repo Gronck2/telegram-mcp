@@ -162,7 +162,8 @@ def test_shared_example_compose_has_server_root_and_hardening():
 
 
 def test_readme_shared_docker_run_sets_server_root():
-    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    # Upstream slimmed the README; the fork keeps its Docker section in fork-features.
+    text = (ROOT / "docs" / "fork-features.md").read_text(encoding="utf-8")
     block = text.split("### Shared server (recommended)")[1].split("```bash")[1].split("```")[0]
     for needed in (
         "TELEGRAM_ALLOWED_ROOTS=/app/data/files",

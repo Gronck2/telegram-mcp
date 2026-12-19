@@ -36,6 +36,13 @@ from test_structured_errors_returns import (  # noqa: F401  (_env is an autouse 
 )
 from test_structured_errors_round3 import _file_msg, _roots
 
+
+@pytest.fixture(autouse=True)
+def _no_floodgate_pacing(monkeypatch):
+    # These tests call tools back to back; upstream's local pacing would defer them.
+    monkeypatch.setenv("TELEGRAM_FLOODGATE", "0")
+
+
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "telegram_mcp"
 HELPERS = {"_ensure_allowed_roots", "_resolve_readable_file_path", "_resolve_writable_file_path"}
@@ -79,7 +86,39 @@ def test_only_runtime_and_tool_modules_use_the_path_helpers():
             assert not (HELPERS & {n for n in source.read_text().split() if n in HELPERS})
 
 
+def _is_yield_of_error(stmt, name):
+    """Upstream's _staged_download yields the refusal to its caller and stops."""
+    return (
+        isinstance(stmt, ast.If)
+        and isinstance(stmt.test, ast.Name)
+        and stmt.test.id == name
+        and len(stmt.body) == 2
+        and isinstance(stmt.body[0], ast.Expr)
+        and isinstance(stmt.body[0].value, ast.Yield)
+        and any(isinstance(n, ast.Name) and n.id == name for n in ast.walk(stmt.body[0]))
+        and isinstance(stmt.body[1], ast.Return)
+        and stmt.body[1].value is None
+    )
+
+
+def _is_wrapped_return_of_error(stmt, name):
+    """``if error: return _StagedDownload(error=error)`` (upstream staged downloads)."""
+    if not (isinstance(stmt, ast.If) and isinstance(stmt.test, ast.Name) and stmt.test.id == name):
+        return False
+    ret = stmt.body[0] if len(stmt.body) == 1 else None
+    return (
+        isinstance(ret, ast.Return)
+        and isinstance(ret.value, ast.Call)
+        and any(
+            k.arg == "error" and isinstance(k.value, ast.Name) and k.value.id == name
+            for k in ret.value.keywords
+        )
+    )
+
+
 def _is_return_of_error(stmt, name):
+    if _is_yield_of_error(stmt, name) or _is_wrapped_return_of_error(stmt, name):
+        return True
     return (
         isinstance(stmt, ast.If)
         and isinstance(stmt.test, ast.Name)
@@ -116,7 +155,7 @@ def test_every_tool_caller_returns_a_path_refusal_straight_away():
         assert isinstance(target, ast.Tuple) and len(target.elts) == 2, (rel, line)
         error_name = target.elts[1].id
         assert following and _is_return_of_error(following[0], error_name), (rel, line)
-    assert seen == 13  # profile 1, media 8, messages 2, custom_emoji 1, groups 1
+    assert seen == 14  # after upstream v3.5.36: media staged-download helpers included
 
 
 def test_path_refusal_is_only_ever_returned_by_the_helpers():
