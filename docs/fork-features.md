@@ -198,6 +198,7 @@ two places at once.
    ```yaml
    services:
      telegram-mcp-orca:
+       profiles: ["orca"]   # a plain `docker compose up` skips it
        build:
          context: .
          dockerfile: Dockerfile
@@ -208,6 +209,9 @@ two places at once.
        environment:
          MCP_TRANSPORT: http
          MCP_HOST: 0.0.0.0
+         # Setting these replaces the loopback-only default, so list loopback too.
+         MCP_ALLOWED_HOSTS: "telegram-mcp-orca:*,127.0.0.1:*,localhost:*,[::1]:*"
+         MCP_ALLOWED_ORIGINS: "http://telegram-mcp-orca:*,http://127.0.0.1:*,http://localhost:*,http://[::1]:*"
          TELEGRAM_SERVER_ROOTS_ONLY: "1"
          TELEGRAM_ALLOWED_ROOTS: /app/data/files
          TELEGRAM_AUDIT_LOG: /home/appuser/.local/state/telegram-mcp/audit.log
@@ -224,18 +228,28 @@ two places at once.
          - ./transcript_cache_orca:/app/data/transcripts
          - telegram_orca_state:/home/appuser/.local/state
          - telegram_orca_files:/app/data/files
+       networks:
+         - telegram-mcp-orca-net
        restart: unless-stopped
 
    volumes:
      telegram_orca_state:
      telegram_orca_files:
+
+   networks:
+     telegram-mcp-orca-net:
+       external: true
    ```
 
-   Without a `networks:` entry it joins only the project's default network, not
-   `telegram-mcp-net`, so containers on that network (jeeves) cannot reach it.
-   Prepare the transcript directory once:
-   `mkdir -p ./transcript_cache_orca && chown 1000:1000 ./transcript_cache_orca`.
-   Start it with `docker compose up -d --build telegram-mcp-orca`.
+   The second instance gets its own network, shared only with the containers
+   that use this account, instead of joining `telegram-mcp-net`: on a shared
+   network each instance could reach the other's unauthenticated endpoint, and
+   every consumer of the first account could reach the second. Create it once
+   with `docker network create telegram-mcp-orca-net`. Prepare the transcript
+   directory once:
+   `mkdir -p ./transcript_cache_orca && chown 1000:1000 ./transcript_cache_orca`
+   (on Docker Desktop for macOS the chown is not needed). Start it with
+   `docker compose --profile orca up -d --build --no-deps telegram-mcp-orca`.
 
 4. Connect a host-side agent (for example one running in Orca) over streamable
    HTTP at `http://127.0.0.1:8766/mcp`:
@@ -250,6 +264,15 @@ two places at once.
    `MCP_TRANSPORT: sse` and use `http://127.0.0.1:8766/sse` instead. Any local
    process can reach the port; to require a token, set `TELEGRAM_MCP_HTTP_TOKEN`
    in `.env.orca` and send `Authorization: Bearer <token>`.
+
+5. Connect a container (for example jeeves): add `telegram-mcp-orca-net` to its
+   service's `networks` and declare it `external: true` in its compose file,
+   then use `http://telegram-mcp-orca:8765/mcp` (the container port, not 8766).
+   The transport is streamable HTTP, not SSE: a Claude Agent SDK client uses
+   `McpHttpServerConfig(type="http", url=...)`, a Python MCP client
+   `mcp.client.streamable_http.streamablehttp_client`. A container that joins
+   after the server started can also be attached live with
+   `docker network connect telegram-mcp-orca-net <container>`.
 
 ## Structured tool errors
 
