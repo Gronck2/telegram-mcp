@@ -156,6 +156,101 @@ container's `appuser` (uid 1000), before starting:
 mkdir -p ./transcript_cache && chown 1000:1000 ./transcript_cache
 ```
 
+## Second account in a separate container
+
+One process serves one account here: `TELEGRAM_SESSION_STRING_<LABEL>`
+multi-account mode is not used, so a second account runs as its own,
+isolated container. It shares nothing with the first one: its own env file
+(session string, allowlists), state and files volumes, transcript cache and
+loopback port. Never put the first account's session string in it, and never
+let both containers use the same string: Telegram revokes an auth key used from
+two places at once.
+
+1. Create the env file, readable only by you (`.env.*` is gitignored and
+   excluded from the Docker build context):
+
+   ```bash
+   (umask 077; touch .env.orca)
+   ```
+
+2. Generate the second account's session string, logging in with that account
+   (QR code from its phone):
+
+   ```bash
+   uv run session_string_generator.py --qr
+   ```
+
+   Leave the account label empty. When asked "Would you like to automatically
+   update your .env file", answer **N**: "y" writes the new string into `.env`
+   and replaces the first account's session. Put the string into `.env.orca`
+   instead, together with the app credentials (the same `TELEGRAM_API_ID` /
+   `TELEGRAM_API_HASH` as `.env` work) and any allowlists for this account:
+
+   ```dotenv
+   TELEGRAM_API_ID=...
+   TELEGRAM_API_HASH=...
+   TELEGRAM_SESSION_STRING=...
+   ```
+
+3. Add the service (e.g. in `docker-compose.override.yml`). It is a new service,
+   not an `extends` of `telegram-mcp`, so it does not inherit `.env`:
+
+   ```yaml
+   services:
+     telegram-mcp-orca:
+       build:
+         context: .
+         dockerfile: Dockerfile
+         target: production
+       container_name: telegram-mcp-orca
+       env_file:
+         - .env.orca
+       environment:
+         MCP_TRANSPORT: http
+         MCP_HOST: 0.0.0.0
+         TELEGRAM_SERVER_ROOTS_ONLY: "1"
+         TELEGRAM_ALLOWED_ROOTS: /app/data/files
+         TELEGRAM_AUDIT_LOG: /home/appuser/.local/state/telegram-mcp/audit.log
+       ports:
+         - "127.0.0.1:8766:8765"   # loopback only: the endpoint has no auth
+       read_only: true
+       tmpfs:
+         - /tmp
+       cap_drop:
+         - ALL
+       security_opt:
+         - no-new-privileges:true
+       volumes:
+         - ./transcript_cache_orca:/app/data/transcripts
+         - telegram_orca_state:/home/appuser/.local/state
+         - telegram_orca_files:/app/data/files
+       restart: unless-stopped
+
+   volumes:
+     telegram_orca_state:
+     telegram_orca_files:
+   ```
+
+   Without a `networks:` entry it joins only the project's default network, not
+   `telegram-mcp-net`, so containers on that network (jeeves) cannot reach it.
+   Prepare the transcript directory once:
+   `mkdir -p ./transcript_cache_orca && chown 1000:1000 ./transcript_cache_orca`.
+   Start it with `docker compose up -d --build telegram-mcp-orca`.
+
+4. Connect a host-side agent (for example one running in Orca) over streamable
+   HTTP at `http://127.0.0.1:8766/mcp`:
+
+   ```bash
+   claude mcp add --transport http telegram-orca http://127.0.0.1:8766/mcp
+   codex mcp add telegram-orca --url http://127.0.0.1:8766/mcp
+   ```
+
+   The default allowed hosts (`127.0.0.1:*`, `localhost:*`, `[::1]:*`) already
+   accept this. For a client that only speaks the legacy transport, set
+   `MCP_TRANSPORT: sse` and use `http://127.0.0.1:8766/sse` instead. Any local
+   process can reach the port; to require a token, set `TELEGRAM_MCP_HTTP_TOKEN`
+   in `.env.orca` and send `Authorization: Bearer <token>`.
+
 ## Structured tool errors
 
 By default a failed tool call reaches the client as a normal result whose text
