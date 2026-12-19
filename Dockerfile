@@ -50,6 +50,9 @@ COPY --from=builder /install /usr/local
 COPY main.py sanitize.py ./
 COPY telegram_mcp ./telegram_mcp
 
+# ffmpeg/ffprobe for view_video (frames and the sound track of videos)
+RUN apk add --no-cache ffmpeg
+
 # Create non-root user and the writable data directories. /app itself (code and
 # any __pycache__) stays root-owned and read-only for appuser, so a file tool
 # can never overwrite code that runs on the next start. Only these directories

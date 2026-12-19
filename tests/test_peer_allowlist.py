@@ -72,6 +72,7 @@ ACTING_TOOLS = {
     "set_bot_commands",
     "set_default_send_as",
     "forward_message",
+    "forward_messages",
     "add_contact",
 }
 # add_contact by phone / import_contacts: allowed by owner decision 4.
@@ -95,6 +96,7 @@ EXEMPT_TOOLS = {
     "send_contact",
     "create_group",
     "create_folder",  # `contacts` is a boolean folder filter, not a peer
+    "set_chat_username",  # `username` is the new public name, not a peer
 }
 
 
@@ -1498,6 +1500,11 @@ def _validated(access_name):
 async def test_validate_id_hidden_alias_neither_resolves_nor_leaks(monkeypatch):
     runtime.save_aliases({"лена": {"id": 303, "name": "Hidden Lena"}})
     allow(monkeypatch, TELEGRAM_ALLOWED_READ_CHATS="101", TELEGRAM_ALLOWED_WRITE_CHATS="101")
+
+    async def no_title(reference, account=None):  # upstream dialog-title lookup, offline
+        return None
+
+    monkeypatch.setattr(runtime, "match_dialog_title", no_title)
     body, calls = _validated("send_message")
 
     result = await body(chat_id="лена")

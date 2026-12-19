@@ -35,6 +35,13 @@ from telegram_mcp.tools import (  # noqa: F401  (registers the tools)
 )
 from mcp.types import CallToolRequest, CallToolRequestParams
 
+
+@pytest.fixture(autouse=True)
+def _no_floodgate_pacing(monkeypatch):
+    # These tests call tools back to back; upstream's local pacing would defer them.
+    monkeypatch.setenv("TELEGRAM_FLOODGATE", "0")
+
+
 META = "telegram-mcp/error"
 NOW = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
 
@@ -1242,7 +1249,8 @@ def messages_pairs():
             "at least one id",
             (
                 {"from_chat_id": 100, "to_chat_id": 5, "message_ids": [1, 2]},
-                lambda: fake(forward_messages=None),
+                # upstream reads Telegram's per-id results
+                lambda: fake(forward_messages=[SimpleNamespace(id=11), SimpleNamespace(id=12)]),
             ),
             "2 messages forwarded",
         ),
@@ -1405,7 +1413,7 @@ def export_pairs():
                 {"chat_ids": [100, 999], "output_path": out, "resume": False},
                 lambda: fake(get_messages=_msgs([])),
             ),
-            "Could not resolve entity",
+            "An error occurred",  # upstream: an unresolvable chat aborts the export
             (
                 {"chat_ids": [100], "output_path": out, "resume": False},
                 lambda: fake(get_messages=_msgs([])),

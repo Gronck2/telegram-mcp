@@ -44,6 +44,9 @@ class FakeParticipants:
 
         return participants()
 
+    async def get_dialogs(self):
+        return []
+
 
 @pytest.fixture
 def client(monkeypatch, tmp_path):

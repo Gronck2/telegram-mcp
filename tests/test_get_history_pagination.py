@@ -282,14 +282,14 @@ def _record(text):
 
 
 def test_clipped_text_is_flagged():
-    rec = _record("a" * 5000)
+    rec = _record("a" * 20000)
     assert rec["truncated"] is True
-    assert rec["text"] == "a" * 4096 + "... [truncated]"
+    assert rec["text"] == "a" * 16384 + "... [truncated]"
     assert list(rec).index("truncated") == list(rec).index("text") + 1
 
 
 def test_exact_limit_and_short_not_flagged():
-    assert "truncated" not in _record("a" * 4096)
+    assert "truncated" not in _record("a" * 16384)
     assert "truncated" not in _record("short")
 
 
@@ -299,7 +299,7 @@ def test_user_marker_text_not_flagged():
 
 
 def test_rich_clip_is_flagged(monkeypatch):
-    monkeypatch.setattr(messages, "rich_message_text", lambda msg: "b" * 5000)
+    monkeypatch.setattr(messages, "rich_message_text", lambda msg: "b" * 20000)
     rec = messages.message_to_dict(_msg(1, text=""))
     assert rec["rich"] is True and rec["truncated"] is True
     assert rec["text"].endswith("... [truncated]")

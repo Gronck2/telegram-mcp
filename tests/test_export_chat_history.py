@@ -104,6 +104,44 @@ def _summary(result):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("resume", [True, False])
+async def test_export_history_replaces_invalid_previous_json(monkeypatch, tmp_path, resume):
+    client = FakeChatHistoryClient()
+    _patch_export(monkeypatch, client, tmp_path)
+    out_file = tmp_path / "history.json"
+    out_file.write_text("{invalid", encoding="utf-8")
+
+    result = await messages.export_chat_history(
+        chat_id=[], output_path=str(out_file), resume=resume
+    )
+
+    assert _summary(result)["status"] == "ok"
+    assert json.loads(out_file.read_text(encoding="utf-8")) == {"chats": {}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("include_media_metadata", [True, False])
+async def test_export_media_label(monkeypatch, tmp_path, include_media_metadata):
+    photo = _fake_message(10, "A caption")
+    photo.photo = object()
+    client = FakeChatHistoryClient(messages_by_chat={1001: [photo]})
+    _patch_export(monkeypatch, client, tmp_path)
+    out = tmp_path / "history.json"
+
+    result = await messages.export_chat_history(
+        chat_id=1001, output_path=str(out), include_media_metadata=include_media_metadata
+    )
+
+    assert _summary(result)["messages_exported"] == 1
+    record = json.loads(out.read_text(encoding="utf-8"))["chats"]["1001"]["messages"][0]
+    assert record["text"] == "A caption"
+    if include_media_metadata:
+        assert record["media"] == "photo"
+    else:
+        assert "media" not in record
+
+
+@pytest.mark.asyncio
 async def test_export_chat_history_full_pagination(monkeypatch, tmp_path):
     # 250 messages: pages 100 + 100 + 50
     msgs = [_fake_message(i) for i in range(250, 0, -1)]
@@ -237,3 +275,27 @@ async def test_export_chat_history_multiple_chats(monkeypatch, tmp_path):
         data = json.load(f)
     assert "2001" in data["chats"]
     assert "2002" in data["chats"]
+
+
+@pytest.mark.asyncio
+async def test_export_chat_history_passes_numeric_string_id_to_resolver_as_int(
+    monkeypatch, tmp_path
+):
+    # A numeric chat_id sent as a string must reach resolve_entity as an int:
+    # Telethon treats a str as a username/phone and fails to find the chat.
+    client = FakeChatHistoryClient(messages_by_chat={1008: [_fake_message(1)]})
+    _patch_export(monkeypatch, client, tmp_path)
+    seen = []
+
+    async def strict_resolve(raw_id, cl):
+        seen.append(raw_id)
+        return SimpleNamespace(id=raw_id, title="Chat")
+
+    monkeypatch.setattr(messages, "resolve_entity", strict_resolve)
+
+    res = _summary(
+        await messages.export_chat_history(chat_id="1008", output_path=str(tmp_path / "s.json"))
+    )
+
+    assert seen == [1008]
+    assert res["messages_exported"] == 1

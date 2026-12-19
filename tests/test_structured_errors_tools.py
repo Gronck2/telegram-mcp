@@ -18,6 +18,13 @@ from telegram_mcp.tools import chats, messages  # noqa: F401  (registers the too
 from telegram_mcp.runtime import with_account, log_and_format_error
 from mcp.types import CallToolRequest, CallToolRequestParams
 
+
+@pytest.fixture(autouse=True)
+def _no_floodgate_pacing(monkeypatch):
+    # These tests call tools back to back; upstream's local pacing would defer them.
+    monkeypatch.setenv("TELEGRAM_FLOODGATE", "0")
+
+
 META = "telegram-mcp/error"
 
 

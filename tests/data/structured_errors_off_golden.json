@@ -230,13 +230,13 @@
      ],
      "priority": null
     },
-    "text": "An error occurred (code: A wait of 11 seconds is required (caused by NoneType)-ERR-843).",
+    "text": "Rate limit exceeded (FloodWait): Telegram requires waiting 11 seconds before repeating this operation. Do NOT retry immediately (code: GEN-ERR-102).",
     "type": "text"
    }
   ],
   "isError": false,
   "structuredContent": {
-   "result": "An error occurred (code: A wait of 11 seconds is required (caused by NoneType)-ERR-843)."
+   "result": "Rate limit exceeded (FloodWait): Telegram requires waiting 11 seconds before repeating this operation. Do NOT retry immediately (code: GEN-ERR-102)."
   }
  },
  "resolve_username_unknown": {
@@ -250,13 +250,13 @@
      ],
      "priority": null
     },
-    "text": "An error occurred (code: The username is not in use by anyone else yet (caused by NoneType)-ERR-843).",
+    "text": "An error occurred (code: GEN-ERR-102): Telegram returned USERNAME_NOT_OCCUPIED (UsernameNotOccupiedError).",
     "type": "text"
    }
   ],
   "isError": false,
   "structuredContent": {
-   "result": "An error occurred (code: The username is not in use by anyone else yet (caused by NoneType)-ERR-843)."
+   "result": "An error occurred (code: GEN-ERR-102): Telegram returned USERNAME_NOT_OCCUPIED (UsernameNotOccupiedError)."
   }
  },
  "success_link": {

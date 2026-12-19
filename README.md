@@ -7,1159 +7,128 @@
 [![Python Lint & Format Check](https://github.com/chigwell/telegram-mcp/actions/workflows/python-lint-format.yml/badge.svg)](https://github.com/chigwell/telegram-mcp/actions/workflows/python-lint-format.yml)
 [![Docker Build & Compose Validation](https://github.com/chigwell/telegram-mcp/actions/workflows/docker-build.yml/badge.svg)](https://github.com/chigwell/telegram-mcp/actions/workflows/docker-build.yml)
 
-A Telegram integration for Claude, Cursor, and other MCP-compatible clients. It exposes Telegram account, chat, message, contact, media, folder, and admin operations through the [Model Context Protocol](https://modelcontextprotocol.io/) using [Telethon](https://docs.telethon.dev/).
+# Telegram MCP
 
-## 🤖 MCP in Action
+Connect an MCP client to your Telegram account through Telethon. Search conversations, draft or send replies, inspect media, and manage chats, contacts, and folders.
 
-Basic Telegram MCP usage in Claude:
+[Quick start](#quick-start) · [Transports](#transports) · [Configuration](#configuration) · [Tools and workflows](#tools-and-workflows) · [Development](#development)
 
-![Telegram MCP in action](screenshots/1.png)
+<details>
+<summary>MCP in Action (3 screenshots)</summary>
 
-Asking Claude to analyze chat history and send a response:
+![Using Telegram MCP in Claude](screenshots/1.png)
 
-![Telegram MCP Request](screenshots/2.png)
+![Asking Claude to analyze chat history and send a reply](screenshots/2.png)
 
-Message sent successfully:
+![Confirmation that the Telegram message was sent](screenshots/3.png)
 
-![Telegram MCP Result](screenshots/3.png)
+</details>
 
-## Contents
+## Quick start
 
-- [Skills & Practical Workflows](skills/README.md)
-- [What It Can Do](#what-it-can-do)
-- [Requirements](#requirements)
-- [Quick Start](#quick-start)
-- [MCP Client Configuration](#mcp-client-configuration)
-- [Multi-Account Setup](#multi-account-setup)
-- [Device Identity](#device-identity)
-- [Expected Account Check](#expected-account-check)
-- [Proxy Support](#proxy-support)
-- [File Path Security](#file-path-security)
-- [Chat Access Privacy (Allowlist)](#chat-access-privacy-allowlist)
-- [Structured Tool Errors](#structured-tool-errors)
-- [Docker](#docker)
-- [Development](#development)
-- [Security Notes](#security-notes)
-- [Troubleshooting](#troubleshooting)
-- [License](#license)
+Use Python 3.11+ and [uv](https://docs.astral.sh/uv/getting-started/installation/). Install from this repository. The `telegram-mcp` package on PyPI belongs to a different project.
 
-## Skills & Workflows
-
-Looking for ready-to-use workflows, prompt examples, or integration recipes?
-Explore the [**Skills Documentation**](skills/README.md) for step-by-step guides on:
-- [Summarizing unread messages safely](skills/examples/summarize-latest-unread.md)
-- [Drafting replies without sending](skills/examples/draft-replies-without-sending.md)
-- [Triaging action items & urgent requests](skills/examples/triage-and-action-items.md)
-- [Searching chat history and expanding context](skills/examples/search-chat-and-summarize-context.md)
-
-## What It Can Do
-
-The server currently includes 80+ MCP tools grouped into these areas:
-
-- **Accounts:** list configured accounts and route tool calls by account label.
-- **Chats and groups:** list chats, inspect metadata, create groups/channels, upgrade basic groups to supergroups, join or leave chats, invite or remove users, manage admins, bans, default permissions, slow mode, topics and their allowed icons, invite links, common chats, read receipts, and message links.
-- **Messages:** send, schedule, edit, delete, forward, pin, unpin, mark read, reply, search, inspect context, create polls, manage reactions, inspect inline buttons, press inline callbacks, and export complete chat history or unread messages to structured JSON (export_chat_history, export_unread_messages). `send_message`, `reply_to_message`, and `edit_message` support classic formatting (`parse_mode='md'`/`'html'`) and server-side rich formatting (`parse_mode='rich'`/`'rich_markdown'`/`'rich_html'` — full Markdown/HTML with tables, headings, formulas, and collapsible sections). Rich modes require Telegram Premium on the account; Premium is re-checked on every call, and without it nothing is sent — the tool returns a structured `telegram_premium_required` result so the agent can reformat with classic modes and retry. `send_message`, `reply_to_message`, and `edit_message` also accept `format_date` to render a date as a tappable chip. `edit_message` reports an edit that changes nothing as `not modified` instead of an error.
-
-`get_history` returns the newest `limit` messages, newest first. With `min_id` (only ids above it), `offset_id` (only ids below it, for paging backwards) and/or `since_date` (`YYYY-MM-DD`, 00:00 UTC) the response also has `has_more` and `next_offset_id`; repeat the call with `offset_id=next_offset_id` to continue. With several accounts and `account` omitted, each account's block carries its own paging fields, so pass `account` when paging. A message record has `"truncated": true` only when the server clipped its text at 4096 characters (the text then ends with `... [truncated]`); Telegram's own length limit is not flagged.
-
-`get_messages_by_ids` reads several messages of one chat by a list of ids (1 to 100 distinct ints) and returns `{"results": [...], "missing_ids": [...]}`: the same records as `get_history` in request order, plus the ids that do not exist or were deleted. It is read-only and follows the read allowlists; it adds no reply context (use `get_message_context`).
-
-`list_inline_buttons` describes each button by row, column and `kind` (what pressing it does), for inline buttons and reply keyboards. `press_inline_button` presses `callback` and `game` buttons, returns the bot's answer with `alert` and `url`, and refuses buttons that need the 2FA password.
-
-`get_message_reactions` returns an empty list for a message with no reactions. To reuse a custom reaction, pass the returned `custom:<document_id>` value to `send_reaction`.
-
-`vote_poll(chat_id, message_id, option_indices, account=None)` votes in an existing poll.
-Read the poll with `get_messages` first, then select zero-based answer indices: `[0]`
-for the first answer, or `[0, 2]` for the first and third in a multiple-choice poll.
-This may replace an existing vote; empty selections, duplicate or out-of-range
-indices, closed polls, and multiple answers in single-choice polls are rejected.
-Telegram enforces voting permissions and restrictions on changing quiz votes.
-
-In supergroups where you can post as more than one identity (for example as a channel you
-own), `get_send_as(chat_id)` lists the allowed senders and `set_default_send_as(chat_id,
-send_as)` saves which one your later messages use: `"me"` for your own account, or the ID or
-username of an allowed sender. The saved sender applies in all your Telegram clients.
-Anonymous posting as an admin is an admin right and is not changed by it.
-
-- **Contacts:** list, search, add, delete, block, unblock, import, export, look up a phone number without adding a contact, inspect direct chats, find recent contact interactions, and remember contacts by the names you actually use (see below).
-
-### Typing indicators
-
-`send_typing(chat_id, seconds=5, topic_id=None, account=None)` sends a temporary typing
-indicator without sending a message. Duration must be 0.5 to 45 seconds; the tool blocks
-until it finishes, so call it before `send_message` or `reply_to_message`, not in parallel.
-It refreshes the indicator at intervals of at most four seconds and attempts to clear it
-on completion, failure, or cancellation. `topic_id` targets a specific forum topic.
-
-Overlapping calls for the same account, peer, and topic are rejected rather than cancelling
-each other's indicators. Flood waits are not slept through automatically for these RPCs;
-the typing phase has a 50-second timeout and cleanup a separate three-second timeout.
-A failed cleanup is reported explicitly. Successful RPC responses confirm Telegram accepted
-the requests, not that another client's UI displayed them. This is a write operation and
-respects the existing account routing and chat allowlist.
-
-### Phone lookups
-
-`resolve_phone(phone)` finds the Telegram user behind a phone number without adding them to your contacts, and returns the same raw result as `resolve_username`. Pass the number in E.164 form: a leading `+` and the country code, 7 to 15 digits in total. Spaces, dashes, dots and parentheses are ignored. Local forms such as `8 999 000-11-22` or `0044 ...` are rejected before Telegram is called, because the country would have to be guessed. Telegram only answers when the owner's privacy settings let you find them by number. With several accounts configured, `account` is required, since each lookup spends that account's quota.
-
-On a FloodWait the tool returns the wait and does not retry. Telethon ignores a per-request sleep threshold, so the tool sets the client's `flood_sleep_threshold` to 0 and restores it when the lookup returns. The 0 holds for as long as the lookup takes, including Telethon's own resends: any other request on that account that gets a FloodWait in that window raises it instead of sleeping.
-
-`resolve_phone` is read-only, so it is part of `TELEGRAM_EXPOSED_TOOLS=read-only`. To hide it, exclude it by name, e.g. `TELEGRAM_EXPOSED_TOOLS=read-only-resolve_phone`.
-
-Telegram publishes no quota for phone lookups and answers bulk lookups with long FloodWaits, so you can cap them locally. Both limits are off unless set. Every lookup admitted past local validation counts, whatever happens next: a Telegram answer or error, a FloodWait raised by Telethon's local pre-check without sending, or a call cancelled while it waits for another lookup on the same account. That errs on the side of refusing. Numbers rejected locally do not count. Telethon may resend a lookup itself after a server error, timeout or DC migration; that still counts once. A refused call sends nothing and says how many seconds to wait.
-
-```env
-TELEGRAM_RESOLVE_PHONE_MAX_PER_DAY=12              # lookups per rolling 24 hours (0 or unset = no cap)
-TELEGRAM_RESOLVE_PHONE_MIN_INTERVAL_SECONDS=5      # minimum gap between lookups (0 or unset = none)
-TELEGRAM_RESOLVE_PHONE_STATE_FILE=/path/to/resolve-phone.json  # keep the count across restarts
-```
-
-Without a state file the count lives in memory and restarts from zero with the server. The state file holds only lookup timestamps (owner-only, written atomically), is shared by every server process that points at it, and covers all accounts together. A `<state file>.lock` file next to it serialises those processes. If it exists but cannot be parsed, lookups are refused until you fix or delete it; deleting it resets the count. A malformed limit value also refuses lookups instead of running unlimited. The history keeps only the newest `max(MAX_PER_DAY, 1)` timestamps, so after raising the cap the first window counts only the lookups that were kept.
-
-### Remembered contacts
-
-`set_contact_alias` teaches the server what you call someone, and every tool that takes a `chat_id` understands it from then on — `send_message("андрей бекендер", ...)` just works. A contact can carry any number of aliases, which is how tags work: save both `андрей бекендер` and `бекендер` for the same person and either resolves.
-
-**Only an exact saved wording ever sends.** Similar wording (`Андрею бекендеру` for a saved `андрей бекендер`) is matched too, but only to *suggest*: the tool sends nothing and asks you to confirm the contact by name. This is deliberate — `Лена`/`Леня` and `Иван`/`Иванов` differ exactly as much as a case ending does, so a matcher confident enough to handle declensions is also confident enough to message the wrong person whenever the one you meant is not saved yet. Confirming saves that wording as its own alias, so each new phrasing costs one yes/no the first time and nothing ever again. Set `TELEGRAM_CONTACT_FUZZY=0` to drop the suggestions too.
-
-When a reference is unknown, resembles one contact, matches several, or points at a contact that no longer resolves, tools send nothing and return a structured instruction telling the agent exactly what to ask you, to save the answer with `set_contact_alias`, and to retry once. `list_contact_aliases` shows one row per person with all their aliases (use it to spot a wrong memory), `delete_contact_alias` forgets one, and repointing an alias at someone else requires `replace=True`. The save path itself refuses a target it would have to guess at: contacts are saved by @username, phone, numeric ID, or an alias already confirmed for them.
-
-`set_contact_alias` refuses any alias Telethon would read as a username, a numeric ID, a `+`-led phone or a self-reference (`reason: alias_shadows_real_identifier`), because an alias wins over Telethon's own lookup and would silently hijack the real `@bob`. Other phone spellings without `+` (`555 123 4567`) are accepted as aliases and then win over the phone lookup; under a chat allowlist such spellings never grant access by string anyway. That includes short Latin nicknames of 3-4 characters such as `bob`, `anna`, `ivan` or `john`, in both modes; use a distinct nickname such as `bob work`. While a chat allowlist is set, an older saved alias of that shape is ignored when resolving (the string stays the username); without an allowlist it keeps working as before.
-
-Aliases live in `${XDG_STATE_HOME:-~/.local/state}/telegram-mcp/aliases.json` (owner-only, written atomically); `TELEGRAM_ALIASES_FILE` overrides the path, and a pre-existing `aliases.json` next to the code is still read as a fallback.
-- **Media:** send files, download media, upload files, send voice notes, stickers, GIFs, inspect message media, and transcribe voice messages/video notes (see below).
-
-### Voice transcription
-
-`transcribe_voice(chat_id, message_id, engine=None)` turns a voice message or video note into text. Four engines are available:
-
-- `groq` (default): uploads the recording to Groq's hosted `whisper-large-v3-turbo`. Leaves the server and costs a download+upload per call, but doesn't drop the recording's last few words the way native transcription does. Requires `GROQ_API_KEY`. Groq caps the size of a single upload, so a recording above `TELEGRAM_TRANSCRIBE_GROQ_MAX_MB` (default 25, the free-tier limit) is refused locally with a `too_large` error naming its size instead of being downloaded and rejected by the API. Raise the limit if your Groq tier allows bigger files, or transcribe that message with `engine='telegram'`, which has no such cap.
-- `telegram`: native Telegram Premium transcription (`messages.TranscribeAudioRequest`). Free and never leaves Telegram, but empirically drops the last speech segment in roughly 2 of 3 recordings and requires Telegram Premium on the account. Long recordings come back `pending` and are polled automatically.
-- `openai`: any OpenAI-compatible `/audio/transcriptions` endpoint — OpenAI itself, a self-hosted [Parakeet](https://github.com/achetronic/parakeet) or [speaches](https://github.com/speaches-ai/speaches) server, LocalAI, a vLLM Whisper deployment, and so on. Set `TELEGRAM_TRANSCRIBE_OPENAI_URL` to the API base URL (e.g. `https://api.openai.com/v1`; a full `.../audio/transcriptions` URL also works), `TELEGRAM_TRANSCRIBE_OPENAI_API_KEY` for the bearer token (optional for keyless local servers), and `TELEGRAM_TRANSCRIBE_OPENAI_MODEL` (default `whisper-1`). Size cap: `TELEGRAM_TRANSCRIBE_OPENAI_MAX_MB` (default 25). For Parakeet use `TELEGRAM_TRANSCRIBE_OPENAI_URL=http://localhost:5092/v1`, the API key only if the server sets `PARAKEET_API_KEY`, and set `TELEGRAM_TRANSCRIBE_LANGUAGE` for anything that isn't English — Parakeet assumes `en` when no language is sent.
-- `whisper`: a local [faster-whisper](https://github.com/SYSTRAN/faster-whisper) model loaded inside the MCP server process. The audio never leaves the machine. Install the extra with `pip install 'telegram-mcp[whisper]'` (or `uv sync --extra whisper`). `TELEGRAM_TRANSCRIBE_WHISPER_MODEL` picks the model (default `small`; e.g. `large-v3-turbo` for better quality), `TELEGRAM_TRANSCRIBE_WHISPER_DEVICE` (`auto`/`cpu`/`cuda`), `TELEGRAM_TRANSCRIBE_WHISPER_COMPUTE_TYPE` (e.g. `int8` on CPU) and `TELEGRAM_TRANSCRIBE_WHISPER_MODEL_DIR` (where models are downloaded) tune it. The model is loaded once on first use and recordings are transcribed one at a time. Not available in the Alpine Docker image; use `openai` against a Parakeet or other OpenAI-compatible server next to the container instead.
-
-`TELEGRAM_TRANSCRIBE_LANGUAGE` (ISO-639-1, e.g. `nl`) is passed as a language hint to every engine except `telegram`; unset, the engines auto-detect. `TELEGRAM_TRANSCRIBE_TIMEOUT` (default 120 seconds) bounds a single request to the HTTP engines (`groq`, `openai`).
-
-The engine is chosen per call via the `engine` argument, or otherwise defaults to `TELEGRAM_TRANSCRIBE_ENGINE` (`groq`, `telegram`, `openai` or `whisper`). Results are cached by `(chat_id, message_id, engine)` in a local SQLite file so repeat reads and repeat listings never re-transcribe the same message. Concurrent requests for the same uncached recording are collapsed too: the second one waits for the first and returns its transcript, so a burst of callers costs one paid call, not one per caller. Every transcript is returned with a `note` marking it as a machine transcript, not a verbatim quote — treat it as a paraphrase, not exact wording.
-
-`get_history`, `get_messages`, `list_messages`, `search_messages`, `search_global`, and `get_message_context` fill in already-cached transcripts for voice messages instead of leaving the text empty, controlled by `TELEGRAM_TRANSCRIBE`:
-
-- `off`: transcription is disabled at runtime. The `transcribe_voice` tool stays registered and returns `{"transcribed": false, "reason": "transcription_disabled"}` instead of transcribing, and listings never show transcripts. Use `TELEGRAM_EXPOSED_TOOLS` to hide the tool itself.
-- `on-demand` (default): listings show cached transcripts but never spend an API call fetching a new one.
-- `auto`: `get_history`, `get_messages`, `list_messages`, and `search_messages` also prefetch missing transcripts, bounded per call by `TELEGRAM_TRANSCRIBE_MAX_VOICES`/`TELEGRAM_TRANSCRIBE_MAX_SECONDS` (Groq isn't free, so this prefetch is budgeted rather than unbounded).
-
-The cache lives in `TELEGRAM_TRANSCRIPT_CACHE_DIR` (default `data/transcripts` in the working directory, or `~/.cache/telegram-mcp/transcripts` when that is not writable), written as a 700 directory / 600 file since it holds personal-chat text in plaintext — see [Docker](#docker) for why this needs its own volume mount in a container.
-- **Profile and privacy:** get your own account info, update profile fields, set or delete profile photos, inspect privacy settings, get user info/photos/status, and manage bot commands.
-- **Folders and drafts:** list, create, update, reorder, and delete Telegram folders; preview a shared folder invite (`t.me/addlist/...`) without joining it; save, list, and clear drafts.
-  - `get_folder_limits` reports current Premium-aware folder, explicit-chat and pin limits from Telegram app config; unavailable limits are `null`.
-  - `get_folder_snapshot` captures folder definitions/order, including title entities, display fields, flags, stable peer IDs and ordered pins, without access hashes or chat contents. Its private-folder `definition` objects can be passed as restoration patches; shared invites and account/chat state are outside this snapshot's scope.
-  - `update_folder(folder_id, patch, expected_revision?)` edits an existing private folder in place, preserving omitted fields. Peer lists replace only the specified list; `[]` clears it. For example, `{"title": "Projects", "exclude_archived": false}` renames the folder and allows archived chats through its rules without unarchiving anything. Save a snapshot before editing and use its `revision` to reject stale plans. Shared/system folders are refused; avoid concurrent folder editors because Telegram has no atomic compare-and-swap.
-
-- **Events:** wait for incoming messages with debounce (`wait_for_new_message`, `wait_for_settled_message`), optionally for one chat only via `chat_id` — without it any unrelated conversation wakes the wait — or enable the opt-in incoming event feed for callback-style delivery (see below). Integrators that follow chats (such as chat bridges) use the per-message event log instead (see below).
-
-All tool results that include Telegram user-controlled content are sanitized and, where practical, returned as structured JSON.
-
-### Reusing custom emoji
-
-`get_history`, `list_messages`, `search_messages`, `search_global`,
-`get_message_context` (including `replied_message`), `get_pinned_messages`, and
-`get_drafts` include `custom_emojis` when the message contains custom emoji.
-`get_messages` and `get_scheduled_messages` include the same metadata as a JSON
-list in their text output. Ordinary messages keep their existing output.
-
-```json
-{"text": "🍷 News", "custom_emojis": [{"emoji": "🍷", "id": "5368324170671202286"}]}
-```
-
-Each entry contains the fallback emoji and its Telegram document ID as a string.
-Repeated IDs appear once per message; different IDs remain separate even when
-their fallback emoji looks identical. This is a list of reusable emoji variants,
-not a map of their positions or a copy of all message formatting. Extraction uses
-the original Telegram entities, including `TextCustomEmoji` nodes in block-format
-`rich_message` content, and makes no additional API requests. Emoji
-joiners and flag tag characters are preserved in the fallback text.
-
-To reuse an entry, set `parse_mode="html"` in `send_message`, `reply_to_message`,
-or `edit_message`, and insert `<tg-emoji emoji-id="ID">EMOJI</tg-emoji>` using its
-`id` and `emoji`. HTML-escape the fallback and other literal text. For example,
-the entry above becomes `<tg-emoji emoji-id="5368324170671202286">🍷</tg-emoji>`.
-Telegram's account restrictions still apply to sending custom emoji.
-
-For plain-text messages, pass the entries themselves as `custom_emojis` instead,
-with no HTML and no escaping; the text is sent verbatim. For example,
-`send_message(chat_id, "🍷 News for List<int> & co", custom_emojis=[{"emoji": "🍷",
-"id": "5368324170671202286"}])`. The same parameter works in `reply_to_message` and
-`edit_message`. Every standalone occurrence of each `emoji` becomes that custom
-emoji, including ones inside URLs or code; to keep one plain, use
-`parse_mode="html"` with `<tg-emoji>` instead. An emoji inside a longer sequence
-(such as 👍 in 👍🏽) is not a match. Nothing is sent when an `emoji` is not found or
-does not look like an emoji (pure ASCII/Latin punctuation such as `#` is refused),
-an `id` is not a positive 64-bit integer, two marked spans overlap, or `parse_mode`
-is set. It combines with `format_date`.
-
-`send_file` and `send_album` take the same `parse_mode` and `custom_emojis` for their
-caption, which for a media group sits on its first item. Without `parse_mode` a caption is
-still parsed as Markdown, as before; `parse_mode="plain"` sends it verbatim, the rich modes
-are not supported for captions, and `custom_emojis` needs a caption.
-
-### Tappable dates and times
-
-Passing `format_date` to `send_message`, `reply_to_message`, or `edit_message`
-renders a tappable date/time chip — the same entity Telegram's apps attach when
-you type a recognizable date. Give the date text exactly as it appears in the
-message: `'13/09'`, `'13/09/2026'`, or `'13/09 17:00'`. The chip opens
-copy-date / add-to-calendar / reminder actions. Plain-text messages only —
-omit `parse_mode`. For example, `send_message(chat_id, "Lunch 13/09 13:00",
-format_date="13/09 13:00")` sends a message whose date opens that menu.
-
-### Incoming Event Feed (callback mode, Claude Code only)
-
-By default, an agent waits for replies by calling `wait_for_settled_message`, which blocks up to the MCP tool timeout and must be re-called — that works everywhere (Codex, Cursor, etc.) and is unchanged.
-
-Clients that can wake an agent on external output (Claude Code's persistent `Monitor` on `tail -f`) can switch to callback mode instead:
-
-1. The agent calls `enable_incoming_feed` (or set `TELEGRAM_EVENT_FEED=1` in the environment to auto-enable). Each settled incoming burst is appended as one JSON line to `${XDG_STATE_HOME:-~/.local/state}/telegram-mcp/incoming_feed.jsonl`, created owner-only (0600). Override the path with `TELEGRAM_EVENT_FEED_FILE` — an explicit path's directory must already exist. `incoming_feed_status` reports the effective path and a ready-to-use watch command.
-2. The agent arms a persistent Monitor with the `watch_command` returned by the tool. Every new line re-invokes the agent with the burst summary; no blocking tool call is held open, and the chat stays free.
-
-`disable_incoming_feed` switches back; `incoming_feed_status` reports the current mode. While the feed is enabled it consumes settled bursts, so don't combine it with `wait_for_settled_message`. Feed lines contain user-generated `name` fields — treat them as untrusted data.
-
-### Per-message events (chat bridges)
-
-Every new message of a private chat, basic group or supergroup gets one numbered event in a bounded in-memory log (`TELEGRAM_EVENT_LOG_SIZE`, default 2000; `0` turns it off). Incoming messages count, and so do the owner's own messages sent from another device; messages this server sent itself do not. Broadcast channels are left out, and so are chats the [chat allowlists](#chat-access-privacy-allowlist) do not let the agent read. Events carry no text and nothing is written to disk.
-
-- `wait_for_events(chat_id?, after_seq, boot?, timeout, limit, account?)` long-polls: it returns as soon as there are events after `after_seq` (at most 100 s, under typical proxy timeouts; keep `timeout` under your MCP client's request timeout). `after_seq=-1` starts from now without replaying the log. An event has `seq`, `chat_id`, `chat_type`, `message_id`, `sender_id`, `sender_name`, `sender_bot`, `out`, `addressed` (private chats always, groups when Telegram marks the message as mentioning the account or replying to it; never the owner's own), `topic` (the forum topic's id, 1 for General; absent outside forums), `reply_to`, `service` and `date`; with several accounts it also names its `account`. Always pass back `boot` and `last_seq`; `reset` (the server restarted) or `gap` (the log overflowed; global, not per chat) means: read every chat you follow from your last message id, then continue.
-- `get_messages_after(chat_id, after_id?, limit)` returns the messages after an id, oldest first, as the `list_messages` records plus `out`, `mentioned`, `addressed`, `date`, `topic` in forums and `action` for service messages. The result has `chat_id`, `chat_type`, `has_more` (newer messages remain with `after_id`, older ones exist without it), `messages` and, in a forum, one `topics` map of topic id to title. A negative `after_id` is rejected.
-- `send_message` takes `reply_to` (a topic id posts in that forum topic) and names the sent message: plain sends end with `message_id=<id>`, rich sends (`rich*` parse modes) return JSON with a `message_id` key (`null` when Telegram's answer does not name it), so a bridge can recognise its own message when it comes back in history.
-
-The debounce tools above keep their private-only behaviour.
-
-## Requirements
-
-- Python 3.10+
-- Telegram API credentials from [my.telegram.org/apps](https://my.telegram.org/apps)
-- A Telegram session string or file-based session
-- An MCP client such as Claude Desktop, Cursor, or another MCP-compatible host
-- Optional: [uv](https://docs.astral.sh/uv/) for local development
-
-## Quick Start
-
-> Do not install this server with `uvx telegram-mcp`, `uvx --from telegram-mcp`,
-> or `pip install telegram-mcp`. The `telegram-mcp` name on PyPI is currently
-> owned by a different project and does not install this repository. Passing
-> `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, or `TELEGRAM_SESSION_STRING` to that
-> package can expose Telegram account credentials to unrelated third-party code.
-
-### 1. Clone and Install
-
-```bash
+```sh
 git clone https://github.com/chigwell/telegram-mcp.git
 cd telegram-mcp
 uv sync
-```
-
-### 2. Generate a Session String
-
-```bash
-uv run session_string_generator.py
-```
-
-Follow the prompts. Save the generated session string securely. A session
-string is convenient for initial setup and portable deployments; for a
-long-running server, migrate it to a persistent file session after configuring
-your environment (see below).
-
-For scripted setup or operational runbooks, choose the login method explicitly:
-
-```bash
-# QR login, recommended when you already have Telegram open on another device
-uv run session_string_generator.py --qr
-
-# Phone number + verification code login
-uv run session_string_generator.py --phone
-```
-
-Without a flag, the generator keeps the interactive method prompt.
-
-### 3. Configure Environment
-
-Copy the example file and fill in your real values:
-
-```bash
 cp .env.example .env
 ```
 
-Single-account setup:
+Set `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` in `.env` using the credentials from [Telegram’s developer portal](https://my.telegram.org/apps). Run the session generator.
 
-```env
-TELEGRAM_API_ID=your_api_id_here
-TELEGRAM_API_HASH=your_api_hash_here
-TELEGRAM_SESSION_STRING=your_session_string_here
+```sh
+uv run telegram-mcp-generate-session
 ```
 
-### Recommended: Persistent Session for Long-Running Servers
+Leave the account label blank for a single account, choose QR or phone login, and let the generator save `TELEGRAM_SESSION_STRING` to `.env`. Keep the string private. Anyone holding it can use your account.
 
-`StringSession` stores the Telegram authorization key, but not Telethon's update
-state. After a restart, a busy account can therefore receive a large backlog of
-updates. A local SQLite session persists the update cursor and entity cache, so
-subsequent reconnects receive only the missed delta.
-
-Stop all running telegram-mcp processes, then migrate the string configured in
-`.env`:
-
-```bash
-uv run telegram-mcp-migrate-session
-```
-
-The command verifies the new session with Telegram and prints the exact setting
-to use. Update `.env` as instructed, for example:
-
-```env
-# Remove or comment this out; it takes precedence when both are present.
-# TELEGRAM_SESSION_STRING=your_session_string_here
-TELEGRAM_SESSION_NAME=/absolute/path/to/telegram_mcp_session
-```
-
-The resulting `.session` file contains account credentials. Keep it private and
-do not commit it. The repository's `.gitignore` already excludes session files.
-
-For a labeled account, use `--account` with the same label:
-
-```bash
-uv run telegram-mcp-migrate-session --account work
-```
-
-This reads `TELEGRAM_SESSION_STRING_WORK` and writes the corresponding
-`TELEGRAM_SESSION_NAME_WORK` instruction. Use `--target PATH` to choose another
-destination. Do not run the migration while another process is using the source
-session.
-
-By default, all Telegram MCP tools are exposed. If you want to prevent MCP
-clients from sending messages or performing chat/account mutations, set
-`TELEGRAM_EXPOSED_TOOLS=read-only` to expose only tools annotated with
-`readOnlyHint=True`:
-
-```env
-TELEGRAM_EXPOSED_TOOLS=read-only
-```
-
-If read-only is too strict but `all` is too broad, append `+` and a
-comma-separated list of tool names to also expose those specific write tools.
-Every other write tool stays unregistered:
-
-```env
-TELEGRAM_EXPOSED_TOOLS=read-only+send_message,reply_to_message,send_file
-```
-
-To hide specific tools instead, append `-` and a comma-separated list to either
-base. It works after a `+` list too:
-
-```env
-TELEGRAM_EXPOSED_TOOLS=all-delete_chat_history,delete_messages_bulk
-TELEGRAM_EXPOSED_TOOLS=read-only-get_participants
-TELEGRAM_EXPOSED_TOOLS=read-only+send_message,reply_to_message-get_participants
-```
-
-An unknown name in either list aborts startup, so a typo cannot silently
-produce a different surface that looks like it worked. Startup also aborts on
-an empty list, a name in both lists, or a `-` name the base already hides (such
-as `read-only-send_message`), which would be a no-op. To turn off voice
-transcription, set `TELEGRAM_TRANSCRIBE=off` rather than `-transcribe_voice`:
-hiding the tool leaves listings' pending-transcript hints and `auto` prefetch in
-place.
-
-At startup the server prints the names of the tools the mode hides to stderr;
-those are the names the `+` list accepts. Tools hidden by the `-` list are
-printed on a separate line.
-
-This is an MCP tool-surface restriction, not a Telegram session sandbox or
-reduced Telegram account permission. The Telegram session string still has its
-normal authority inside the server process; read-only mode only prevents
-non-read-only tools from being registered and exposed through MCP. Accepted
-values are `all` (the default), `read-only`, and `read-only+<tool>,<tool>`,
-each optionally followed by `-<tool>,<tool>`.
-
-A separate, hardcoded allowlist restricts `send_voice`, `send_sticker`,
-`set_profile_photo`, and `edit_chat_photo` to their expected file extensions;
-`send_file` and `upload_file` accept any extension by default. Use
-`TELEGRAM_FILE_EXTENSIONS` to add allowlists for those two, or to tighten or
-replace any of the hardcoded ones, in the same `tool:.ext,.ext` shape as
-`TELEGRAM_EXPOSED_TOOLS`, with entries separated by `;`:
-
-```env
-TELEGRAM_FILE_EXTENSIONS=send_file:.pdf,.png,.jpg;upload_file:.pdf,.png
-```
-
-Naming a tool that already has a hardcoded default replaces that tool's whole
-set rather than adding to it; any tool left unnamed keeps its default (so
-leaving this unset keeps today's behavior unchanged). Extensions are
-case-insensitive and the leading dot is optional (`pdf` and `.pdf` are
-equivalent). An unknown tool name, a malformed extension, or the same tool
-named twice aborts startup, the same way a typo in `TELEGRAM_EXPOSED_TOOLS`
-does.
-
-This is defence in depth against accidents, not a security boundary. The check
-reads the final suffix, so an allowlist of `.pdf` still accepts
-`payload.exe.pdf`, and it says nothing about the bytes in the file. What it
-does reliably block is the careless case: extensionless secrets such as
-`id_rsa` or a bare `.env`. Files with ordinary extensions — `.pem`, `.key`, a
-`.json` token file, a `.sqlite` cookie store — are not covered unless you
-leave them out of the list yourself.
-
-Voice transcription (see [Voice transcription](#voice-transcription) above) is
-off by default in the sense that no transcript is ever fetched unless you ask
-for one — `transcribe_voice` is always available, and listings only pick up
-already-cached transcripts. Enable prefetching or pick an engine explicitly:
-
-```env
-TELEGRAM_TRANSCRIBE=on-demand       # off / on-demand (default) / auto
-TELEGRAM_TRANSCRIBE_ENGINE=groq     # groq (default), telegram, openai or whisper
-GROQ_API_KEY=your_groq_api_key_here # required whenever engine=groq is used
-```
-
-`engine=groq` requires `GROQ_API_KEY`; `engine=telegram` requires Telegram
-Premium on the account; `engine=openai` requires `TELEGRAM_TRANSCRIBE_OPENAI_URL`;
-`engine=whisper` requires the `whisper` extra. `TELEGRAM_TRANSCRIBE_MAX_VOICES` (default 5) and
-`TELEGRAM_TRANSCRIBE_MAX_SECONDS` (default 300) bound how much `auto` mode
-prefetches per listing call; `TELEGRAM_TRANSCRIPT_CACHE_DIR` (default
-`data/transcripts`) sets where the SQLite cache is written; `TELEGRAM_TRANSCRIBE_GROQ_MAX_MB`
-(default 25) is the largest recording the groq engine will upload.
-
-Telegram rate limits (`FloodWaitError`) are surfaced transparently to MCP clients and LLM agents with the exact wait duration and an explicit instruction not to retry immediately.
-
-Use `TELEGRAM_FLOOD_SLEEP_THRESHOLD` to configure Telethon's internal silent-sleep threshold (default: 60 seconds). Set to `0` to disable silent sleeping and let the agent manage all backoff pacing:
-
-```env
-TELEGRAM_FLOOD_SLEEP_THRESHOLD=60   # Max seconds Telethon sleeps silently on FloodWait (default 60)
-```
-
-Run the server locally:
-
-```bash
-uv run main.py
-```
-
-## MCP Client Configuration
-
-### Claude Desktop extension (.mcpb)
-
-The repository ships a `manifest.json`, so it can be packed into a
-[Claude Desktop extension](https://github.com/modelcontextprotocol/mcpb) and
-installed without editing any JSON:
-
-```bash
-npx @anthropic-ai/mcpb pack . telegram-mcp.mcpb
-```
-
-Open the resulting `telegram-mcp.mcpb` with Claude Desktop (or drag it onto
-Settings → Extensions) and fill in the API ID, API hash and session string
-(see [Quick Start](#quick-start) for generating one). Claude Desktop installs
-Python and the dependencies itself via `uv`, and masks the API hash and
-session string as sensitive fields. The allowed-chats, read-only chats, write-only chats and
-files-directory fields map to `TELEGRAM_ALLOWED_CHAT_IDS`, `TELEGRAM_ALLOWED_READ_CHATS`,
-`TELEGRAM_ALLOWED_WRITE_CHATS` and `TELEGRAM_ALLOWED_ROOTS`. `.mcpbignore` keeps
-`.env`, session files and logs out of the bundle.
-
-### Manual configuration
-
-For Claude Desktop or Cursor, point the MCP server at a cloned checkout of
-this project:
+For Claude Desktop or Cursor, add this entry to the client’s MCP configuration, replacing the path with your checkout’s absolute path. Restart the client and call `list_accounts` to verify the connection.
 
 ```json
 {
   "mcpServers": {
-    "telegram-mcp": {
+    "telegram": {
       "command": "uv",
-      "args": [
-        "--directory",
-        "/full/path/to/telegram-mcp",
-        "run",
-        "main.py"
-      ],
-      "env": {
-        "TELEGRAM_API_ID": "your_api_id_here",
-        "TELEGRAM_API_HASH": "your_api_hash_here",
-        "TELEGRAM_SESSION_STRING": "your_session_string_here"
-      }
+      "args": ["--directory", "/absolute/path/to/telegram-mcp", "run", "telegram-mcp"]
     }
   }
 }
 ```
 
-To expose only read-only tools in Claude Desktop or Cursor, add this to the
-server `env` block:
+Claude Desktop also accepts a local extension bundle. Run `npx @anthropic-ai/mcpb pack . telegram-mcp.mcpb` in the checkout, then open the bundle in Claude Desktop and enter your credentials.
 
-```json
-"TELEGRAM_EXPOSED_TOOLS": "read-only"
-```
+## Transports
 
-Or keep read-only as the baseline and allow a few write tools on top:
+| Transport | Start the server | Connect the client |
+| --- | --- | --- |
+| stdio (default) | The client launches `uv run telegram-mcp` | Use the local configuration above. |
+| Streamable HTTP | `uv run telegram-mcp --transport http` | Point clients at `http://127.0.0.1:8765/mcp` to share one server. |
+| Legacy SSE | `uv run telegram-mcp --transport sse` | Point an SSE client at `http://127.0.0.1:8765/sse`. |
 
-```json
-"TELEGRAM_EXPOSED_TOOLS": "read-only+send_message,reply_to_message"
-```
+For Codex, register the running HTTP server with `codex mcp add telegram --url http://127.0.0.1:8765/mcp`. For remote access, serve HTTPS through a reverse proxy, set `MCP_ALLOWED_HOSTS` to the public hostname and configure `TELEGRAM_MCP_HTTP_TOKEN`. Clients send the token in the `Authorization: Bearer <token>` header. See the [HTTP settings](.env.example) for token and browser-origin configuration.
 
-Alternatively, install this repository directly from GitHub into a virtual
-environment using a specific release tag or commit:
+**Docker.** With `.env` configured, make `./transcript_cache` writable by container UID 1000 and run `docker compose up -d --build`. The [Compose file](docker-compose.yml) publishes the same HTTP endpoint on loopback.
 
-```bash
-python -m venv .venv
-. .venv/bin/activate
-pip install "git+https://github.com/chigwell/telegram-mcp.git@<tag-or-commit>"
-```
+## Configuration
 
-Then configure your MCP client to run the installed console script:
+Set these options in `.env` or the server process environment. The [example environment file](.env.example) also covers proxies, device identity, file extensions, and transcription engines.
 
-```json
-{
-  "mcpServers": {
-    "telegram-mcp": {
-      "command": "/full/path/to/.venv/bin/telegram-mcp",
-      "env": {
-        "TELEGRAM_API_ID": "your_api_id_here",
-        "TELEGRAM_API_HASH": "your_api_hash_here",
-        "TELEGRAM_SESSION_STRING": "your_session_string_here"
-      }
-    }
-  }
-}
-```
+| Goal | Setting |
+| --- | --- |
+| Limit what clients can do | `TELEGRAM_EXPOSED_TOOLS=read-only` exposes tools marked read-only. `read-only+save_draft` also permits saving drafts. The default is `all`. |
+| Limit chat access | Set `TELEGRAM_ALLOWED_CHAT_IDS` to comma-separated chat IDs or usernames. Use the signed IDs returned by the tools. A `chat_id:topic_id` entry restricts access to a forum topic. |
+| Limit chat access by folder | Set `TELEGRAM_ALLOWED_FOLDERS` to comma-separated folder IDs from `list_folders`. Tools may then use the chats added to those folders by name, together with any `TELEGRAM_ALLOWED_CHAT_IDS`. Each account uses its own folders, and changes apply as soon as Telegram reports them. A folder that hides muted, read or archived chats allows no chat; chat-type rules such as "all groups" are not expanded. |
+| Limit local file access | File tools use directories advertised by the MCP client, or server roots such as `TELEGRAM_ALLOWED_ROOTS` for clients without root support. To enforce only the configured server roots, also set `TELEGRAM_SERVER_ROOTS_ONLY=1`. |
+| Use multiple accounts | Configure a session for each label, such as `TELEGRAM_SESSION_STRING_WORK`, then select it with `account="work"` on tools that accept an account. |
 
-Generate a session string without cloning the repo by sourcing this repository
-from GitHub explicitly:
+**This fork** (Gronck2/telegram-mcp, branch `ours`) adds separate read and write chat allowlists (`TELEGRAM_ALLOWED_READ_CHATS`, `TELEGRAM_ALLOWED_WRITE_CHATS`), structured tool errors (`TELEGRAM_STRUCTURED_ERRORS=1`), server roots as a ceiling for client roots, `get_history` paging and `get_messages_by_ids`. See [docs/fork-features.md](docs/fork-features.md).
 
-```bash
-uvx --from "git+https://github.com/chigwell/telegram-mcp.git@<pinned-release-tag-or-commit>" telegram-mcp-generate-session
-```
+### Long-running servers
 
-### Transports
+- **Persist update state.** Stop processes using the session and run `uv run telegram-mcp-migrate-session`. Set `TELEGRAM_SESSION_NAME` to the printed path and remove `TELEGRAM_SESSION_STRING`, which takes precedence. Keep the resulting `.session` file private.
+- **Recover an idle connection.** `TELEGRAM_CONNECTION_CHECK_INTERVAL=60` checks each account every 60 seconds and reconnects when needed. Checks are off by default. The minimum positive interval is 30 seconds.
+- **Catch up on missed messages.** `TELEGRAM_CATCH_UP_INTERVAL=120` separately asks Telegram for missed updates every two minutes. Periodic catch-up is off by default.
 
-The server speaks three MCP transports, selected with `MCP_TRANSPORT`:
+## Tools and workflows
 
-| Value   | Transport                  | Use case                                                        |
-| ------- | -------------------------- | --------------------------------------------------------------- |
-| `stdio` | stdio (default)            | One dedicated server process per MCP client                     |
-| `http`  | streamable HTTP            | One shared server for many clients (Claude Code, Codex, Cursor) |
-| `sse`   | SSE (legacy HTTP)          | Clients that only support the deprecated SSE transport          |
+| Task | Where to start |
+| --- | --- |
+| Read conversations and prepare replies | [Summarize unread messages](skills/examples/summarize-latest-unread.md) · [Draft a reply](skills/examples/draft-replies-without-sending.md) |
+| Find messages and recover context | [Search a chat](skills/examples/search-chat-and-summarize-context.md) · [Browse all workflows](skills/README.md) |
+| Work with media and channels | [Replace a photo in place](https://docs.telegram-mcp.com/reference/edit_message_media/) · [Inspect a video](https://docs.telegram-mcp.com/reference/view_video/) · [Read channel statistics](https://docs.telegram-mcp.com/reference/get_channel_stats/) |
+| View and save stories without marking them seen | [Browse the story feed](https://docs.telegram-mcp.com/reference/get_stories_feed/) · [List a peer's stories](https://docs.telegram-mcp.com/reference/list_stories/) · [Save a story](https://docs.telegram-mcp.com/reference/download_story/) |
+| Report unwanted incoming chats | [Report spam](https://docs.telegram-mcp.com/reference/report_spam/) · [Delete chat history](https://docs.telegram-mcp.com/reference/delete_chat_history/) |
+| Follow new messages | [Wait for events](https://docs.telegram-mcp.com/reference/wait_for_events/) · [Enable the incoming feed](https://docs.telegram-mcp.com/reference/enable_incoming_feed/) |
+| Manage Telegram Business shortcuts | [List quick replies](https://docs.telegram-mcp.com/reference/get_quick_replies/) · [Create or edit a single-message shortcut](https://docs.telegram-mcp.com/reference/set_quick_reply/) |
+| Open a Mini App | [Inspect buttons](https://docs.telegram-mcp.com/reference/list_inline_buttons/) · [Open the selected app](https://docs.telegram-mcp.com/reference/press_inline_button/) · [Keep the view active](https://docs.telegram-mcp.com/reference/prolong_web_view/) |
+| Transfer large media over loopback HTTP | [Configure local transfers](docs/configuration.md#local-media-transfers) · [Stream an attachment](https://docs.telegram-mcp.com/reference/prepare_media_stream/) · [Send an MP4 document](https://docs.telegram-mcp.com/reference/send_local_document/) |
 
-For `http` and `sse`, the server binds `MCP_HOST`:`MCP_PORT` (default
-`127.0.0.1:8765`); the streamable HTTP endpoint is `/mcp`, the SSE endpoint is
-`/sse`.
-
-Host and Origin validation is always on for `http` and `sse`, so a web page
-open in your browser cannot send tool calls to the local server (cross-origin
-request forgery / DNS rebinding). By default only `127.0.0.1`, `localhost` and
-`[::1]` Host headers are accepted, and only browser pages served from those
-hosts; requests without an `Origin` header (regular MCP clients) are not
-affected. The Origin check also covers the `/media/` and `/upload/` routes under `sse`. CORS preflights echo only an allowed origin, never `*`.
-
-If the server is reachable via a domain (e.g. behind a reverse proxy) rather
-than only `127.0.0.1`/`localhost`, set `MCP_ALLOWED_HOSTS` to the Host headers
-to accept, e.g. `MCP_ALLOWED_HOSTS=mcp.example.com`, and `MCP_ALLOWED_ORIGINS`
-to any browser origins that may call the server. Each replaces the local
-default list. Comma-separated; supports a `:*` suffix to allow any port.
-
-Prefer `http` when more than one MCP client (or many coding-agent sessions)
-will use the server: a single long-lived process holds one Telegram
-connection, instead of every client spawning its own Telethon session —
-Telegram throttles and may flag accounts that open many parallel sessions.
-
-Every tool call also has a server-side ceiling of 55 seconds, configured with
-`TELEGRAM_TOOL_TIMEOUT_SECONDS`. A timed-out Telegram request returns an explicit
-MCP error instead of leaving the client waiting indefinitely. The error says
-that completion is unknown: a write may already have succeeded, so check the
-destination before retrying. Set the value to `0` only for a deliberately
-unbounded operator session.
-
-Register the shared server with clients:
-
-```bash
-# Claude Code
-claude mcp add --transport http telegram http://127.0.0.1:8765/mcp
-
-# Codex
-codex mcp add telegram --url http://127.0.0.1:8765/mcp
-```
-
-For stdio-only clients, bridge with [mcp-remote](https://www.npmjs.com/package/mcp-remote):
-
-```json
-{
-  "mcpServers": {
-    "telegram-mcp": {
-      "command": "npx",
-      "args": ["-y", "mcp-remote", "http://127.0.0.1:8765/mcp"]
-    }
-  }
-}
-```
-
-## Multi-Account Setup
-
-Use suffixed session variables to configure multiple Telegram accounts:
-
-```env
-TELEGRAM_API_ID=your_api_id_here
-TELEGRAM_API_HASH=your_api_hash_here
-TELEGRAM_SESSION_STRING_WORK=session_string_for_work
-TELEGRAM_SESSION_STRING_PERSONAL=session_string_for_personal
-```
-
-Labels are lowercased and become the `account` parameter value in tools.
-
-If `TELEGRAM_SESSION_NAME` is set as well (the Docker image and `.env.example` set it), that
-session becomes an extra `default` account when it is logged in; when it is not, the server
-skips it with a warning on stderr instead of refusing to start.
-
-- In single-account mode, `account` is optional.
-- In multi-account mode, write tools require `account`.
-- Read-only tools fan out to all accounts when `account` is omitted.
-
-Example prompts:
-
-- "List my accounts"
-- "Show unread messages from all accounts"
-
-### Session pool (one account, several concurrent clients)
-
-To run several MCP clients against the **same** Telegram account at once (for
-example the desktop app *and* a terminal CLI), give each client its own
-authorized session. Telegram forbids one session (auth key) being used from two
-IPs simultaneously, so on a VPN or dual-stack host two local clients can collide
-with `AuthKeyDuplicatedError`. List several interchangeable session strings in
-`TELEGRAM_SESSION_STRINGS` (separated by whitespace, comma or semicolon); each
-process claims a free one via an advisory file lock, so clients deterministically
-pick distinct sessions:
-
-```env
-TELEGRAM_SESSION_STRINGS=<session A> <session B> <session C>
-```
-
-Generate extra sessions with `uv run session_string_generator.py`. The pool
-takes precedence over `TELEGRAM_SESSION_STRING` for the default account. As an
-extra safety net, a transient `AuthKeyDuplicatedError` at connect time (e.g.
-during a VPN reconnect) is retried with backoff before the server gives up.
-
-Size the pool to the number of clients you actually run concurrently. If every
-slot is already claimed, the server refuses to start with an explicit error
-rather than reusing a session another client holds — reuse would make Telegram
-permanently invalidate that session for both clients.
-- "Send this from my work account to @example"
-
-### Sharing one session from one host
-
-Before connecting, every server process takes a per-session lock (see the
-`AuthKeyDuplicatedError` entry under Troubleshooting). By default it is
-exclusive: a second instance for the same session waits briefly for the first
-to exit and otherwise refuses to start. That lock can only see processes on the
-same host, and Telegram's rule is about IPs, not processes: instances on one
-host only collide when they reach Telegram from different IPs (dual-stack or
-split-tunnel VPN hosts). When they all share one egress IP — a laptop running
-several MCP clients — you can let them share the session instead of pooling:
-
-```env
-TELEGRAM_SESSION_LOCK=shared
-```
-
-Shared instances coexist with each other but never overlap an exclusive one.
-If you are not sure every client egresses from the same IP, use the pool.
-
-## Device Identity
-
-These optional variables control how the client appears in Telegram under
-**Settings > Devices** (the active-sessions list):
-
-```env
-TELEGRAM_DEVICE_MODEL=Telegram MCP
-TELEGRAM_SYSTEM_VERSION=1.0
-TELEGRAM_APP_VERSION=1.0
-TELEGRAM_LANG_CODE=en
-TELEGRAM_SYSTEM_LANG_CODE=en
-```
-
-If left unset, Telethon falls back to the host platform (for example `arm64`).
-Because these values are re-sent on every connection, a long-running server
-would otherwise overwrite the name chosen during login on each reconnect, so
-set them to keep a stable, recognisable device name. The same variables are
-read both by the session string generator (at login) and by the server (on
-every connect), so set them in the same place as your other credentials.
-
-## Expected Account Check
-
-Set `TELEGRAM_EXPECTED_USERNAME` (or `TELEGRAM_EXPECTED_USERNAME_<LABEL>` per account) and the server refuses to start when the session belongs to a different account. The comparison is case-insensitive and ignores a leading `@`. Unset means no check.
-
-## Proxy Support
-
-Route Telegram traffic through a proxy by setting the `TELEGRAM_PROXY_*`
-environment variables. Supported types are `socks5`, `socks4`, `http`, and
-`mtproxy`.
-
-SOCKS and HTTP proxies require the optional `python-socks` package:
-
-```bash
-uv sync --extra proxy
-# or
-pip install python-socks
-```
-
-Single-account configuration:
-
-```env
-TELEGRAM_PROXY_TYPE=socks5
-TELEGRAM_PROXY_HOST=127.0.0.1
-TELEGRAM_PROXY_PORT=1080
-TELEGRAM_PROXY_USERNAME=optional_user
-TELEGRAM_PROXY_PASSWORD=optional_pass
-TELEGRAM_PROXY_RDNS=true
-```
-
-MTProxy:
-
-```env
-TELEGRAM_PROXY_TYPE=mtproxy
-TELEGRAM_PROXY_HOST=mtproxy.example
-TELEGRAM_PROXY_PORT=443
-TELEGRAM_PROXY_SECRET=ee0123456789abcdef...
-```
-
-Per-account overrides use the same `_<LABEL>` suffix as session variables and
-take precedence over the unsuffixed defaults:
-
-```env
-TELEGRAM_PROXY_TYPE=socks5
-TELEGRAM_PROXY_HOST=127.0.0.1
-TELEGRAM_PROXY_PORT=1080
-
-TELEGRAM_PROXY_TYPE_WORK=http
-TELEGRAM_PROXY_HOST_WORK=proxy.work.example
-TELEGRAM_PROXY_PORT_WORK=3128
-```
-
-Misconfigured proxy settings (unknown type, missing host/port, invalid port,
-missing MTProxy secret, or a missing `python-socks` package) cause the server
-to fail fast at startup with a clear error message instead of silently
-bypassing the proxy.
-
-## File Path Security
-
-File-path and media tools (`send_file`, `download_media`, `upload_file`, `send_voice`, `send_sticker`, `set_profile_photo`, `edit_chat_photo`, and `send_album`) are registered and supported, but remain strictly disabled by default until allowed roots are configured (safe-by-default to prevent unauthorized file access).
-
-Allowed roots can come from:
-
-- **Environment Variable (`TELEGRAM_ALLOWED_ROOTS`):** Semicolon- (`;`) or comma- (`,`) separated paths (also supports colon `:` on POSIX systems). Ideal for Docker, headless daemon setups, and MCP clients that pass settings via environment.
-- **Server CLI arguments:** Positional folder paths passed to `main.py`, used as a server-side fallback.
-- **MCP client Roots:** Configured directly in supported MCP clients (`roots/list`).
-
-Security behavior:
-
-- Server roots are a ceiling for client MCP Roots. When any server root is
-  configured (`TELEGRAM_ALLOWED_ROOTS` or CLI arguments), client Roots can only
-  narrow them: a client root that equals, or lies inside, a server root is kept
-  (and only the kept roots are effective). A client root that is an ancestor of
-  a server root (for example `file:///`) or a symlink resolving outside is
-  dropped, not clipped. If none of the client's roots survives, file tools are
-  denied outright with a dedicated message, and
-  `TELEGRAM_ALLOW_SERVER_ROOTS_FALLBACK` does not apply to that case. The same
-  narrowing covers the bare-path recovery below. With no server roots, the
-  client Roots decide as before, so on a shared HTTP/SSE deployment (the
-  endpoint is unauthenticated) always set `TELEGRAM_ALLOWED_ROOTS`
-  (optionally with `TELEGRAM_SERVER_ROOTS_ONLY=1`); the server logs a startup warning otherwise.
-  See `docs/adr/0004-server-roots-ceiling-for-client-roots.md`.
-- Some clients (notably Cursor) return workspace roots as bare absolute paths
-  instead of `file://` URIs. That breaks MCP SDK validation of `list_roots`;
-  the server recovers those absolute paths from the validation error so
-  file-path tools keep working.
-- Empty client Roots are treated as deny-all by default. Some clients implement
-  the Roots capability but advertise an empty list, which disables file tools
-  even when server CLI roots are configured. Set
-  `TELEGRAM_ALLOW_SERVER_ROOTS_FALLBACK=1` to fall back to the server CLI roots
-  in that case (opt-in; the default stays deny-all). The same opt-in also applies
-  when `list_roots` fails unexpectedly and no client paths could be recovered.
-- `roots/list` times out after `TELEGRAM_ROOTS_TIMEOUT_SECONDS` (default 10).
-  With server roots configured, `TELEGRAM_SERVER_ROOTS_ONLY=1` uses them directly
-  and skips `roots/list`; client Roots are then ignored.
-- Paths are resolved through real paths and must stay inside an allowed root.
-- Traversal, wildcard-like, shell-like, and null-byte path patterns are rejected.
-- Relative paths resolve under the first allowed root.
-- Downloads default to `<first_root>/downloads/` (or directly into `<first_root>/` if the root folder is already named `downloads` / `Downloads`). Configurable via `TELEGRAM_DOWNLOAD_SUBDIR`.
-- Size and extension limits are enforced for sensitive media tools. `send_file`
-  and `upload_file` have no extension limit by default; see
-  `TELEGRAM_FILE_EXTENSIONS` above to add one.
-
-#### Clients on another machine
-
-File-path tools read and write the server's disk. When the server runs over
-HTTP for a client on another machine, set `TELEGRAM_MEDIA_BASE_URL` to the URL
-clients reach it at (for example `https://tg.example.com`, behind your reverse
-proxy) and configure a server allowed root:
-
-- `download_media` also returns a URL that serves the downloaded file
-  (`<base>/media/…`); fetch it with `curl` or similar.
-- `prepare_upload(filename)` returns a `url` and a `file_path`. PUT the file to
-  the url (`curl --fail -T ./report.pdf "<url>"`; streamed to disk, up to the
-  `send_file` size limit), then pass `file_path` to `send_file`, `send_album`,
-  `send_voice` or `send_sticker`.
-
-Both URLs carry an HMAC signature and stay inside the first server allowed root.
-Each expires after an hour or when the server restarts, and an upload URL takes
-one upload. Uploads land in `<first_root>/uploads/` and are deleted two hours
-later. Client MCP Roots name the client's own disk and can only narrow the
-server allowed roots, so such a deployment usually also sets
-`TELEGRAM_SERVER_ROOTS_ONLY=1`.
-
-Run with allowed roots via environment variable:
-
-```bash
-# Semicolon- or comma-separated roots
-TELEGRAM_ALLOWED_ROOTS="/data/telegram,/tmp/telegram-mcp" uv run main.py
-```
-
-Or run with allowed roots via CLI positional arguments:
-
-```bash
-uv run main.py /data/telegram /tmp/telegram-mcp
-```
-
-From an MCP client configuration, you can pass roots via `env` or as arguments after `main.py`:
-
-```json
-{
-  "mcpServers": {
-    "telegram-mcp": {
-      "command": "uv",
-      "args": [
-        "--directory",
-        "/full/path/to/telegram-mcp",
-        "run",
-        "main.py",
-        "/data/telegram",
-        "/tmp/telegram-mcp"
-      ],
-      "env": {
-        "TELEGRAM_API_ID": "your_api_id_here",
-        "TELEGRAM_API_HASH": "your_api_hash_here",
-        "TELEGRAM_SESSION_STRING": "your_session_string_here"
-      }
-    }
-  }
-}
-```
-
-## Chat Access Privacy (Allowlist)
-
-To restrict AI agents or MCP clients to specific chats only (preventing access to all private or corporate conversations), configure `TELEGRAM_ALLOWED_CHAT_IDS`:
-
-```env
-# Comma-separated list of allowed chat IDs (marked form) or usernames
-TELEGRAM_ALLOWED_CHAT_IDS=12345678,-100123456789,-4567,@allowed_channel
-```
-
-Numeric IDs are matched exactly in Telegram's marked form, the same `chat_id` the tools return: a user is `12345678`, a basic group `-4567`, a channel or supergroup `-100123456789`. Users, basic groups and channels have separate ID namespaces, so the same bare number can be three unrelated chats; an entry is never widened to another type (allowing channel `-100123456789` does not allow user `123456789`). Write groups and channels with their `-`/`-100` prefix: a bare positive number only ever means a user.
-
-### Separate read and write access
-
-`TELEGRAM_ALLOWED_CHAT_IDS` grants both reading and writing. To give an agent different rights per chat, add one or both per-mode lists (same format):
-
-```env
-# Chats the agent may read: history, search, media, events
-TELEGRAM_ALLOWED_READ_CHATS=-100123456789,-4567
-# Chats the agent may change: send, edit, delete, react, pin, administer
-TELEGRAM_ALLOWED_WRITE_CHATS=-100999999999
-```
-
-- A chat's read access is `TELEGRAM_ALLOWED_CHAT_IDS` plus `TELEGRAM_ALLOWED_READ_CHATS`; its write access is `TELEGRAM_ALLOWED_CHAT_IDS` plus `TELEGRAM_ALLOWED_WRITE_CHATS`. Write access does not imply read access, so a write-only chat can receive reports the agent cannot read back.
-- **Fail closed:** once any of the three variables is set, both modes are restricted. Setting only `TELEGRAM_ALLOWED_READ_CHATS` makes the agent read-only on those chats and unable to write anywhere.
-- A variable set to a non-blank value with no usable entry (`@`, `,`, `@,@`) denies every chat instead of counting as unset; empty or whitespace-only still means unset.
-- `press_inline_button` and `vote_poll` need both read and write access to the chat. `join_chat_by_link` and `import_chat_invite` need write access to the invite's chat while any allowlist is set; an invite that does not reveal its chat before joining is refused.
-- `*` (a bare token only; `@*` is not a wildcard) allows every chat for that list, in all three variables including `TELEGRAM_ALLOWED_CHAT_IDS`, e.g. `TELEGRAM_ALLOWED_READ_CHATS=*` with a narrow `TELEGRAM_ALLOWED_WRITE_CHATS` lets the agent read everything but post only to the listed chats.
-- Each tool's mode follows its MCP annotations: read-only tools (the ones `TELEGRAM_EXPOSED_TOOLS=read-only` keeps) need read access, every other tool needs write access. `download_media`, `export_chat_history` and `export_unread_messages` only read the chat (they write local files) and need read access. `forward_message` / `forward_messages` need read access to `from_chat_id` and write access to `to_chat_id`; `vote_poll` needs both.
-- Listings and incoming events (`list_chats`, `get_chats`, `search_global`, `get_drafts`, `wait_for_events`, the incoming feed) show readable chats only; a write-only chat is used by its ID.
-- Only numeric IDs, `*`, usernames (`name`, `@name`, any case, `t.me/name` links, stored as the username) and phone numbers are accepted as entries. A phone entry is weak: chat checks ignore a user's `phone` field, so the entry only matches a `+`-led phone string given to a peer parameter (never a bare `555 123 4567`). A `+15551234567` string is always a phone, never the numeric ID 15551234567 (bare digits are IDs; anything else that Python's `int()` would accept, such as `1_000`, is not an ID). Use numeric user IDs instead. A phone string is resolved only from your contacts (a contact with that phone) or the session's phone cache, with or without an allowlist; if neither knows it, the lookup is refused and never falls back to a cached chat whose title happens to be `+15551234567`. The entries `self`, `@self` and `t.me/self` are ignored with a warning (Telethon reads `self` as your own account, not as a username): use your numeric own ID. Anything else (free text such as `my group`, invite links such as `t.me/+hash`, malformed handles such as `1abcd/`) is ignored: it matches nothing and one `WARNING: ignoring ...` line per entry is printed to stderr at startup. A variable whose entries are all ignored still counts as set, so it denies everything.
-- Alias wording never matches an allowlist entry by string, and `set_contact_alias` refuses keys that Telethon reads as usernames (including 3-4 character Latin nicknames such as `bob`, `anna`); under an allowlist legacy aliases of that shape are ignored for resolution.
-- Prefer numeric IDs over usernames: a username can be changed and later claimed by a different chat, an ID cannot.
-- An allowlisted `@username` matches a chat or user by its primary username or by any active secondary (collectible) username. Deactivated usernames never match. When Telegram does not report an entity's secondary usernames, only its ID and primary username can match (fail closed). A username given to a lookup tool (`add_contact`, `get_full_user`, `get_bot_info`, `resolve_username`) is accepted only if the resolved peer holds it as its primary or active secondary username, so it never grants more than those two rules. Local alias wording never matches by string. A released username can be taken by someone else, who then inherits the entry: prefer numeric IDs.
-- While an allowlist is set, an `@handle` given to a tool always resolves by username (cache hit, otherwise a username lookup on Telegram), never by the title or display name of a cached chat that merely carries the same text. Without an allowlist, tools that accept a chat title (for example `send_reaction("Family", ...)`) work as before. A handle-shaped string that cannot be a Telegram username (`abcde_`, `1abcde`, `ab__cde`, over 32 characters) is refused while an allowlist is set: use a numeric ID or a real username. Secondary (collectible) usernames cost one extra username lookup per call, because Telethon's session cache stores primary usernames only.
-
-### What is enforced
-
-When any chat allowlist is set:
-- **`list_chats` / `get_chats`:** Only chats the agent may read are returned. Other conversations are not listed, and no tool shows their messages; a single peer can still be looked up by name and then shows only a public view (below).
-- **Messaging & Chat Tools (`send_message`, `get_messages`, `get_chat`, `create_poll`, etc.):** Any attempt to use a chat without the needed access is rejected with a structured error message, e.g. `Write access to chat '<chat_id>' is restricted by privacy policy (TELEGRAM_ALLOWED_CHAT_IDS / TELEGRAM_ALLOWED_WRITE_CHATS)`.
-- **Search & Drafts (`search_global`, `get_drafts`):** Global searches and draft listings omit unallowed conversations.
-- **Contact, folder & group-admin tools:** a chat named by `contact_id` or `group_id` (`get_last_interaction`, `get_contact_chats`, `invite_to_group`, `promote_admin`, `demote_admin`) is checked like `chat_id`; `get_common_chats`, `get_contact_chats`, `get_direct_chat_by_contact` and `get_folder` leave unallowed chats out of their results; `create_folder` refuses `chat_ids` without write access.
-- **Incoming Events:** Notifications and debounce feeds only process events from readable chats.
-
-### Contacts, lookups and acting on users
-
-A user is judged as their private chat: user `101` is allowed when `101` (or one of their usernames, see the matching rules above) is on the list for the needed mode.
-
-- **Contact-book listings are refused while read access is restricted.** `list_contacts`, `search_contacts`, `export_contacts`, `get_contact_ids` and `get_blocked_users` return the privacy error and make no Telegram request when a chat allowlist is set and the effective read list has no `*`. With read access to every chat (`TELEGRAM_ALLOWED_READ_CHATS=*` or `TELEGRAM_ALLOWED_CHAT_IDS=*`) nothing is hidden, so they work even when the write list is narrow. `list_contact_aliases` lists only aliases whose contact is readable (matched by ID), without saying how many were left out.
-- **Lookups of one named peer show a public view outside read access.** `resolve_username`, `get_full_user`, `get_bot_info`, `resolve_phone` and the users named in `get_privacy_settings` return only: `id`, `type` (user, bot, group, channel), first/last name or title, username(s), a bot flag and badges (verified, scam, fake, premium). Phone, bio, photos, last seen, birthday, personal channel, common-chats count, contact flags and bot descriptions are never shown for such a peer; inside read access the output is unchanged. `resolve_phone` still spends its lookup quota. `get_user_photos` and `get_user_status` have nothing public to show and are refused outside read access.
-- **Acting on a user needs write access to their private chat:** `block_user`, `unblock_user`, `delete_contact`, `set_privacy_settings` (`allow_users`, `disallow_users`), `set_bot_commands`, `set_default_send_as` (`send_as`), `forward_message` (`send_as`), `set_contact_alias` (`chat_id`) and `add_contact` by username. `"me"` as a sender is always allowed.
-- **Not gated:** `add_contact` by phone and `import_contacts` (any user details they return follow the public-view rule). `user_id` / `user_ids` of member tools inside an allowed chat (`ban_user`, `unban_user`, `remove_user`, `promote_admin`, `demote_admin`, `edit_admin_rights`, `get_member_admin_status`, `invite_to_group`) are not checked: the chat is, and a member need not be on any list.
-- **`get_send_as`** is checked like any chat tool (read access to `chat_id`) but returns the sender identities Telegram offers for that chat, which can include channels that are not on the allowlist; use `set_default_send_as` (write access to the sender) to pick one.
-
-If none of the three variables is set (or all are empty), the server operates in unrestricted mode (default), preserving 100% backward compatibility.
-
-## Deletion Audit Log (Recent Actions for Private Chats)
-
-To maintain an immutable, local audit trail for destructive actions (e.g. tracking when and how messages were deleted without exposing message text), the server writes an append-only JSONL log (closes #321):
-
-```env
-# Optional custom path for the deletion audit log (defaults to telegram_audit.log next to the server)
-TELEGRAM_AUDIT_LOG=/path/to/telegram_audit.log
-```
-
-- **Operations logged:** `delete_message`, `delete_messages_bulk`, and `delete_chat_history`.
-- **Refusals and errors logged:** Refused cross-chat deletion attempts (attempting to delete IDs outside the target chat) and permission errors (`ChatAdminRequiredError`) are recorded with full diagnostic details.
-- **Privacy preservation:** Only operation metadata is persisted (`timestamp`, `account`, `tool`, `chat_id`, `message_ids`, `revoke`, `outcome`). Message content and bodies are **never** logged.
-- **Log entry format (JSONL):**
-  ```json
-  {"timestamp": "2026-11-07T18:25:00.123456+00:00", "account": "work", "tool": "delete_message", "chat_id": 12345678, "message_ids": [42], "revoke": null, "outcome": "deleted"}
-  {"timestamp": "2026-11-07T18:25:05.123456+00:00", "account": "work", "tool": "delete_messages_bulk", "chat_id": 12345678, "message_ids": [999], "revoke": true, "outcome": "refused: foreign message IDs [999]"}
-  ```
-
-## Structured Tool Errors
-
-By default a failed tool call reaches the client as a normal result whose text
-says "An error occurred ...". Set `TELEGRAM_STRUCTURED_ERRORS=1` (default off)
-to make failures machine-readable without changing any text:
-
-| Variable | Effect |
-|---|---|
-| `TELEGRAM_STRUCTURED_ERRORS` | `1` marks failed calls `isError: true` and adds `_meta["telegram-mcp/error"]` |
-
-```json
-{"isError": true, "_meta": {"telegram-mcp/error": {"kind": "flood", "retry_after": 30}}}
-```
-
-`kind` is one of `invalid_argument`, `not_found`, `private`,
-`forbidden_allowlist` (refused by this server's chat allowlist), `flood`
-(`retry_after` in seconds when Telegram says), `timeout` and `internal`.
-`rpc_error` carries Telegram's constant error name (for example
-`CHAT_ADMIN_REQUIRED`, folded into `private`); `needs_user: true` marks an
-ask-the-user alias prompt (kind `invalid_argument`). For read-only tools fanned
-out over several accounts, `isError` is true only if every account failed with
-a handled error, and `accounts` lists each failing account's kind. An escaped
-exception from any one account fails the whole call (fail-fast, as before): the
-failing account is recorded before the error propagates; accounts still running
-at that moment are not listed. Success results and error text
-are unchanged, and `_meta` never contains chat names, identifiers or message
-text. See `docs/adr/0003-structured-tool-errors.md`.
-
-Fallback kinds for Telegram RPC errors outside the curated sets: any
-`FloodError` (FloodWait, FloodPremiumWait, FloodTestPhoneWait, ...) is `flood`
-with `retry_after`; other 400-class errors are `invalid_argument`, 403-class
-errors are `private`, everything else is `internal`; `rpc_error` always carries
-the constant name (at most 64 characters). FastMCP's own rejections (arguments
-failing schema validation, unknown tool) are `invalid_argument`; any other failure
-that nothing recorded is classified from its cause (`internal` when generic).
-
-Coverage: every failure that goes through `log_and_format_error`, the account
-and allowlist guards, the timeout, and the tools' early-return refusals
-(with or without an "Error:" prefix) are recorded, by their meaning: bad input,
-missing object, missing rights, allowlist, internal. This includes the file-path
-security refusals (`invalid_argument`), expired or invalid invites (`not_found`),
-the `resolve_phone` rate limit (`flood` with `retry_after`; a broken limiter
-configuration is `internal`), and every Telegram RPC error a tool catches (kind
-and `rpc_error` come from the classifier, except these context overrides: `BOT_RESPONSE_TIMEOUT` is
-`timeout`, a send-as Premium requirement is `private`, `PEER_FLOOD` is `flood`, and a target not in the
-chat (`remove_user`, admin-rights patching) is `not_found`, or `private` for your own account; `USER_NOT_MUTUAL_CONTACT` and
-`USER_IS_BLOCKED` are `private`). Known gaps, left as plain successes on purpose:
-the JSON refusals of `premium_required_result` (`send_message`, `edit_message`,
-`transcribe_voice`), the `saved: false` payloads of `set_contact_alias`, empty
-results ("No ... found", page 1 of nothing), idempotent no-ops ("already ...")
-and per-item errors inside a successful payload. Any other plain-text refusal
-added later stays a success until it calls `record_tool_error`.
-
-## Docker
-
-For complete compose templates and client configurations (Claude Desktop, Cursor, etc.), see the [**Docker Deployment Guide**](examples/docker/README.md).
-
-Build the image:
-
-```bash
-docker build -t telegram-mcp:latest .
-```
-
-### Shared server (recommended)
-
-Run one long-lived container serving streamable HTTP, and point every MCP
-client at it (see [Transports](#transports) for client registration):
-
-```bash
-# The transcript cache bind mount must exist and be writable by uid 1000
-# (appuser) before the first run; otherwise Docker creates it owned by root.
-mkdir -p ./transcript_cache && sudo chown 1000:1000 ./transcript_cache
-
-docker run -d --name telegram-mcp --restart unless-stopped \
-  --env-file .env \
-  -e MCP_TRANSPORT=http \
-  -e MCP_HOST=0.0.0.0 \
-  -e TELEGRAM_ALLOWED_ROOTS=/app/data/files \
-  -e TELEGRAM_AUDIT_LOG=/home/appuser/.local/state/telegram-mcp/audit.log \
-  -v telegram_files:/app/data/files \
-  -v telegram_state:/home/appuser/.local/state \
-  -v "$PWD/transcript_cache:/app/data/transcripts" \
-  --read-only --tmpfs /tmp \
-  --cap-drop ALL --security-opt no-new-privileges:true \
-  -p 127.0.0.1:8765:8765 \
-  telegram-mcp:latest
-```
-
-`TELEGRAM_ALLOWED_ROOTS` sets the server root that is the ceiling for client
-MCP Roots (a client can only narrow it; see
-`docs/adr/0004-server-roots-ceiling-for-client-roots.md`). Without it the
-unauthenticated endpoint would trust whatever roots a client announces.
-
-`MCP_HOST=0.0.0.0` binds inside the container so the published port works;
-`-p 127.0.0.1:8765:8765` keeps the server reachable only from the local
-machine — the endpoint is unauthenticated, so never publish it on a public
-interface.
-
-The bundled Compose file runs the same setup:
-
-```bash
-docker compose up --build -d
-```
-
-It also mounts `./transcript_cache` into the container at
-`/app/data/transcripts` so the voice-transcription SQLite cache (see
-[Voice transcription](#voice-transcription)) survives a rebuild instead of
-living in the container's writable layer. Create it once, owned by the
-container's `appuser` (uid 1000), before starting:
-
-```bash
-mkdir -p ./transcript_cache && chown 1000:1000 ./transcript_cache
-```
-
-### One container per client (stdio)
-
-Alternatively, an MCP client can spawn a dedicated container itself:
-
-```json
-{
-  "mcpServers": {
-    "telegram-mcp": {
-      "command": "docker",
-      "args": ["run", "-i", "--rm", "--env-file", "/full/path/to/.env", "telegram-mcp:latest"]
-    }
-  }
-}
-```
-
-This is fine for a single client, but with several clients (or coding agents
-that spawn subagent sessions) each one starts its own container and its own
-Telegram session, which Telegram throttles; a client that exits uncleanly can
-also leave its container running. Prefer the shared server above in those
-setups.
-
-For multiple accounts, pass variables such as `TELEGRAM_SESSION_STRING_WORK` and `TELEGRAM_SESSION_STRING_PERSONAL`.
+The [MCP tool reference](https://docs.telegram-mcp.com/reference/) lists every registered tool with its parameters and input schema.
 
 ## Development
 
-The implementation is split into a small compatibility entrypoint and modular package code:
+Install the Git hooks once with `uv run --locked pre-commit install`. Commits check staged Python files with the locked versions of Black and Flake8. Dockerfile and Compose edits run their own checks. To check the whole tree, run `uv run --locked pre-commit run --all-files`.
 
-```text
-main.py                    # historical entrypoint and compatibility exports
-telegram_mcp/runtime.py    # shared MCP setup, account routing, validation, file safety
-telegram_mcp/runner.py     # application startup
-telegram_mcp/tools/        # tool modules grouped by domain
-sanitize.py                # output sanitization helpers
-tests/                     # pytest suite
+Every PR runs the full test suite and builds the Python distributions and Docker images. To run these checks locally:
+
+```sh
+bash scripts/test_coverage.sh
+uv build && uv run --locked python scripts/check_wheel.py
+docker compose --env-file .env.example config --no-env-resolution --quiet
+docker build --target production .
+docker build --target development .
 ```
 
-Run tests:
+The PR summary shows branch coverage for all shipped Python code. The 80% minimum applies to the combined coverage of `main.py`, `sanitize.py`, and `telegram_mcp/runtime.py`.
 
-```bash
-uv run pytest
-```
+Security checks run Bandit on shipped code and compare locked dependencies against the PR base with Trivy. Only newly introduced Critical package advisories fail the dependency check. The built production image has a separate informational report because Docker resolves `requirements.txt` independently of `uv.lock`.
 
-Run tests with coverage:
+After the workflows are available on the default branch, require **Check Linting & Formatting**, **Pytest With Coverage**, **Build Docker Image (Multistage)** and **Security** in the main branch ruleset. Preserve the release deploy key bypass.
 
-```bash
-uv run pytest --cov --cov-report=term-missing --cov-report=xml
-```
+Build the searchable tool reference from the registered tools with `uv run --locked --no-dev --group docs python scripts/build_docs.py`.
 
-Coverage is configured in `pyproject.toml` with an 80% minimum gate for deterministic unit-testable core modules. GitHub Actions runs the same coverage command and uploads `coverage.xml`.
-
-Run formatting checks:
-
-```bash
-uv run black --check .
-uv run flake8 .
-```
-
-## Security Notes
-
-- Never commit `.env`, session strings, or `.session` files.
-- A Telegram session string grants access to the account it belongs to.
-- The `telegram-mcp` package name on PyPI is not controlled by this project.
-  Avoid PyPI-based `telegram-mcp` install commands unless ownership changes and
-  the package is verified.
-- This repository includes a best-effort startup guard that refuses installed
-  `telegram-mcp` distributions without a source checkout or direct git/file
-  install record. That guard cannot run when the unrelated PyPI package itself
-  is launched, so use clone-based or explicit git installs.
-- Prefer session strings over file sessions when running multiple server instances.
-- By default, Telegram API calls go directly from your machine/container to Telegram.
-  If `TELEGRAM_PROXY_*` is configured, Telegram traffic is routed through the
-  configured SOCKS/HTTP/MTProxy proxy instead.
-- User-generated Telegram content is sanitized before being returned to MCP clients.
-
-### Prompt Injection Protection
-
-Telegram messages, display names, chat titles, and button labels are untrusted content. The server mitigates prompt-injection risk with:
-
-- Structured JSON output for user-controlled data where practical.
-- `sanitize_user_content()`, `sanitize_name()`, and `sanitize_dict()` for control-character stripping, invisible-character stripping, and length limits.
-- MCP content annotations marking returned content as user audience data.
-- Tool descriptions that warn clients not to treat returned Telegram fields as model instructions.
-- No brittle keyword-based filtering.
-
-## Troubleshooting
-
-- **No Telegram session configured:** set `TELEGRAM_SESSION_STRING`, `TELEGRAM_SESSION_NAME`, or suffixed multi-account variants.
-- **Session is not authorized:** run `uv run session_string_generator.py --qr` outside
-  the MCP server when you can scan from an existing Telegram app, or
-  `uv run session_string_generator.py --phone` when you need phone-code login.
-  Then set `TELEGRAM_SESSION_STRING` in `.env`. The MCP server does not perform
-  interactive phone-code login over stdio, including after a reconnect: a session
-  terminated while the server runs fails with "not authorized after reconnect".
-- **Invalid API credentials:** verify `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` at [my.telegram.org/apps](https://my.telegram.org/apps).
-- **Database is locked:** make sure no other process is using the same file session.
-- **`AuthKeyDuplicatedError` / "Another telegram-mcp process is already connected with this session":** two processes tried to connect the same Telegram session at once (e.g. an MCP client restarted the connector before the old process exited), which Telegram rejects and can invalidate the session for both. The server now takes an exclusive lock per session before connecting; a second concurrent launch waits briefly (default 20s, override with `TELEGRAM_LOCK_GRACE_SECONDS`) for the first to release it and otherwise exits without ever calling `connect()`, instead of racing into a duplicate connection. Retry once only one instance is running — the refusal names the PID holding the lock. If several instances on this host are meant to share one session (all reaching Telegram from the same IP), set `TELEGRAM_SESSION_LOCK=shared`; see [Sharing one session from one host](#sharing-one-session-from-one-host).
-- **File tools are disabled:** pass allowed roots or configure MCP Roots in your client. If server roots are set, the client's MCP Roots must lie inside them.
-- **File tools wait for `roots/list`:** configure server roots and set `TELEGRAM_SERVER_ROOTS_ONLY=1`.
-- **Path rejected:** ensure the path is inside an allowed root and does not use traversal or wildcard patterns.
-- **Auth errors after password changes:** regenerate your session string.
-- **Bot-only tool rejected:** regular user accounts cannot manage bot command settings.
-- **Need details:** check your MCP client logs, terminal output, and `mcp_errors.log`.
-
-## Contributing
-
-1. Fork and clone the repository.
-2. Install dependencies and git hooks:
-   - `uv sync`
-   - `uv run pre-commit install --hook-type pre-commit --hook-type pre-push`
-3. Create a focused branch.
-4. Add or update tests when behavior changes.
-5. Run checks locally:
-   - `uv run pre-commit run --all-files`
-   - `uv run pre-commit run --hook-stage pre-push --all-files`
-6. Open a pull request with a concise description.
-
-## License
-
-This project is licensed under the [Apache 2.0 License](LICENSE).
-
-## Acknowledgements
-
-- [Telethon](https://github.com/LonamiWebs/Telethon)
-- [Model Context Protocol](https://modelcontextprotocol.io/)
-- [Claude](https://www.anthropic.com/) and [Cursor](https://cursor.so/)
-- [chigwell/telegram-mcp](https://github.com/chigwell/telegram-mcp) upstream project
-
-Maintained by [@chigwell](https://github.com/chigwell) and [@l1v0n1](https://github.com/l1v0n1). PRs welcome.
+[Tool implementations](telegram_mcp/tools/) · [Release history](https://github.com/chigwell/telegram-mcp/releases) · [Apache 2.0 license](LICENSE) · [Vendored Floodgate license](telegram_mcp/floodgate/rate_limiter.py)
 
 ## Star History
 
@@ -1167,6 +136,4 @@ Maintained by [@chigwell](https://github.com/chigwell) and [@l1v0n1](https://git
 
 ## Contributors
 
-<a href="https://github.com/chigwell/telegram-mcp/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=chigwell/telegram-mcp" />
-</a>
+[![Telegram MCP contributors](https://contrib.rocks/image?repo=chigwell/telegram-mcp)](https://github.com/chigwell/telegram-mcp/graphs/contributors)
