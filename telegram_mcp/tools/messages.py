@@ -2224,10 +2224,12 @@ async def get_post_comments(
         cl = get_client(account)
         entity = await resolve_entity(chat_id, cl)
         if not (isinstance(entity, Channel) and entity.broadcast):
+            record_tool_error("invalid_argument")
             return "Error: only channel posts have comments."
         full = await cl(functions.channels.GetFullChannelRequest(channel=entity))
         linked_id = full.full_chat.linked_chat_id
         if not linked_id:
+            record_tool_error("not_found")
             return f"Channel {chat_id} has no discussion group, so its posts have no comments."
         group = {chat.id: chat for chat in full.chats}[linked_id]
         group_id = get_marked_id(group)
@@ -2236,6 +2238,7 @@ async def get_post_comments(
         if denied is None and topics is not None:
             denied = topic_limited_tool_message(group_id, topics, "get_post_comments")
         if denied:
+            record_tool_error("forbidden_allowlist")
             return denied
 
         records, metadata = [], {"discussion_chat_id": group_id}

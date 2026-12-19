@@ -815,6 +815,7 @@ async def get_messages_after_batch(
     from telegram_mcp.runtime import is_multi_mode
 
     if is_multi_mode() and account is None:
+        record_tool_error("invalid_argument")
         return "Error: 'account' is required for get_messages_after_batch in multi-account mode."
     error = _batch_history_validation_error(checkpoints, limit_per_chat)
     if error is not None:
@@ -842,7 +843,13 @@ async def get_messages_after_batch(
             results.append(row)
             continue
         try:
-            entity = await resolve_entity(chat_id, cl)
+            # Mark chat_id as a policy target so _resolve keeps the id exact (no
+            # marked-variant guessing) and checks that the resolved peer is listed.
+            policy_token = _chat_policy_targets.set((chat_id,))
+            try:
+                entity = await resolve_entity(chat_id, cl)
+            finally:
+                _chat_policy_targets.reset(policy_token)
             if (
                 is_chat_allowlist_enabled() or is_chat_blocklist_enabled()
             ) and not is_chat_allowed(chat_id, entity):

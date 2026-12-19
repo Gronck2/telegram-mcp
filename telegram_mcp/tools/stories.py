@@ -357,12 +357,15 @@ async def download_story(
     """
     try:
         if _bad_story_id(story_id):
+            record_tool_error("invalid_argument")
             return "Error: story_id must be a positive integer."
         cl = get_client(account)
         if is_chat_blocked(chat_id):
+            record_tool_error("forbidden_allowlist")
             return _RESTRICTED
         entity = await resolve_entity(chat_id, cl)
         if is_chat_blocked(chat_id, entity):
+            record_tool_error("forbidden_allowlist")
             return _RESTRICTED
         peer = await cl.get_input_entity(entity)
         found = await cl(functions.stories.GetStoriesByIDRequest(peer=peer, id=[story_id]))
@@ -375,11 +378,14 @@ async def download_story(
             None,
         )
         if story is None:
+            record_tool_error("not_found")
             return f"Story {story_id} was not found or is no longer available."
         if story.noforwards:
+            record_tool_error("private")
             return "Saving this story is restricted by its author."
         target = _story_media_target(story.media)
         if target is None:
+            record_tool_error("invalid_argument")
             return f"Story {story_id} has no photo or video to save."
 
         default_name = f"telegram_story_{chat_id}_{story_id}_{int(time.time())}_{uuid4().hex}"

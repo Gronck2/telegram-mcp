@@ -309,8 +309,10 @@ async def _prepare_stats_request(
         request_type = functions.stats.GetMegagroupStatsRequest
         stats_class, kind = stats_types.MegagroupStats, "supergroups"
     elif message_id is not None:
+        record_tool_error("invalid_argument")
         return "Error: message statistics are only available for channel posts."
     else:
+        record_tool_error("invalid_argument")
         return "Error: statistics are only available for channels and supergroups."
 
     if graphs is not None:
@@ -440,6 +442,7 @@ async def get_message_stats(
             or not isinstance(message_id, int)
             or not 0 < message_id <= _MAX_MESSAGE_ID
         ):
+            record_tool_error("invalid_argument")
             return "Error: message_id must be a positive integer."
 
         cl = get_client(account)

@@ -1441,6 +1441,8 @@ def with_account(readonly=False, *, returns_chat_data=False, rate_limit_error=No
                         # No call was made: release a breaker trial this check granted.
                         _floodgate_settle(fn.__name__, gate_label, "")
                     message = _floodgate_rate_limited_message(fn.__name__, seconds)
+                    retry = {"retry_after": math.ceil(seconds)} if seconds and seconds > 0 else {}
+                    record_tool_error("flood", **retry)
                     return _rate_limit_reply(message, rate_limit_error)
 
                 account_token = _CURRENT_ACCOUNT.set(gate_label)
@@ -1801,7 +1803,7 @@ READ_CHAT_PARAM_NAMES: frozenset[str] = frozenset({"from_chat_id"})
 # Tools flagged as not read-only because they write a local file, while what
 # they do to the chat itself is read its content.
 READ_ACCESS_TOOLS: frozenset[str] = frozenset(
-    {"download_media", "export_chat_history", "export_unread_messages"}
+    {"download_media", "download_story", "export_chat_history", "export_unread_messages"}
 )
 # Tools that both read and change the chat they name (press_inline_button scans
 # recent messages for the keyboard and returns button text and callback answers;
@@ -2093,12 +2095,24 @@ def get_allowed_topics(
 
 def get_blocked_chat_ids() -> set[Union[int, str]]:
     """Return the global blocklist in the same marked-ID format as the allowlist."""
-    return (
+    blocked = (
         _parse_allowed_chat_ids(
             os.getenv("TELEGRAM_BLOCKED_CHAT_IDS"), "TELEGRAM_BLOCKED_CHAT_IDS"
         )
         or set()
     )
+    _warn_inert_blocked_entries(frozenset(blocked))
+    return blocked
+
+
+@lru_cache(maxsize=8)
+def _warn_inert_blocked_entries(blocked: frozenset) -> None:
+    # The blocklist matches ids and usernames only; phones and "*" block nothing.
+    if any(isinstance(entry, str) and entry[:1] in {"+", "*"} for entry in blocked):
+        logger.warning(
+            "TELEGRAM_BLOCKED_CHAT_IDS: phone and '*' entries are ignored; use chat ids "
+            "or usernames."
+        )
 
 
 def is_chat_blocklist_enabled() -> bool:
@@ -2503,6 +2517,8 @@ async def _peer_item_allowed(
     except (ValueError, telethon.errors.rpcerrorlist.UsernameInvalidError, *_PEER_ERRORS):
         if unresolved is not None:
             unresolved.append(item)
+    except (TelegramRateLimitedError, *FLOOD_WAIT_ERRORS):
+        raise  # a rate limit is not a privacy refusal
     except Exception:
         pass
     return False
@@ -2533,7 +2549,12 @@ async def deny_peer_param(
         unresolved: list = []
         if await _peer_item_allowed(item, access, account, subject, unresolved):
             continue
-        if rewrite is not None and unresolved and not _is_explicit_username(item):
+        if (
+            rewrite is not None
+            and unresolved
+            and not _is_explicit_username(item)
+            and not (str(item).strip().startswith("+") and utils.parse_phone(str(item)))
+        ):
             # A handle-like dialog title ("Dev_News") that no peer holds as a username
             # names its chat by title (issue #431); the chat is then judged by its ID.
             # An explicit "@name" or link stays a username and is refused as before.
@@ -2753,6 +2774,12 @@ def classify_error(error: BaseException, prefix: Any = None) -> dict:
         return {"kind": "forbidden_allowlist"}
     if isinstance(error, EntityNotFoundError):
         return {"kind": "not_found"}
+    if isinstance(error, TelegramRateLimitedError):
+        info = {"kind": "flood"}
+        wait = getattr(error, "retry_after_sec", None)
+        if isinstance(wait, (int, float)) and wait > 0:
+            info["retry_after"] = math.ceil(wait)
+        return info
     # FloodPremiumWait and other FloodErrors go through _classify_rpc (keeps rpc_error).
     if isinstance(error, (FloodWaitError, _CachedFloodWait)):
         seconds = getattr(error, "seconds", None)
@@ -3079,8 +3106,10 @@ def validate_id(
                 target = kwargs[param_name]
                 items = target if isinstance(target, list) else [target]
 
-                # Blocklist (reads only; write tools redact their response instead).
-                if param_name in CHAT_PARAM_NAMES and _chat_policy_action.get() is None:
+                def blocked_refusal(items, name=param_name, raw=param_value):
+                    # Blocklist (reads only; write tools redact their response instead).
+                    if name not in CHAT_PARAM_NAMES or _chat_policy_action.get() is not None:
+                        return None
                     for item in items:
                         if is_chat_blocked(item):
                             err = check_chat_access(item)
@@ -3090,9 +3119,14 @@ def validate_id(
                                     ChatAccessDeniedError(err),
                                     prefix=ErrorCategory.PRIVACY,
                                     user_message=err,
-                                    **{param_name: param_value},
+                                    **{name: raw},
                                 )
                             )
+                    return None
+
+                refusal = blocked_refusal(items)
+                if refusal is not None:
+                    return refusal
 
                 # Per-chat privacy allowlist enforcement (read/write modes, ADR 0002)
                 if is_chat_allowlist_enabled():
@@ -3113,6 +3147,12 @@ def validate_id(
                     )
                     if denied is not None:
                         return error_result(denied)
+                    # A dialog-title match rewrote the value: check the chat it named.
+                    rewritten = kwargs[param_name]
+                    items = list(rewritten) if isinstance(rewritten, list) else [rewritten]
+                    refusal = blocked_refusal(items)
+                    if refusal is not None:
+                        return refusal
 
                 # Forum topic limits: a tool that cannot keep to topics is refused.
                 if not topic_aware and param_name in CHAT_PARAM_NAMES:
@@ -3141,7 +3181,8 @@ def validate_id(
             redaction = _chat_policy_action.get()
             if redaction is not None:
                 redaction[0] = redaction[0] or any(is_chat_blocked(target) for target in targets)
-            token = _chat_policy_targets.set(tuple(targets))
+            # Stacked validate_id decorators add to the outer targets, never hide them.
+            token = _chat_policy_targets.set(_chat_policy_targets.get() + tuple(targets))
             try:
                 return await func(*args, **kwargs)
             finally:
